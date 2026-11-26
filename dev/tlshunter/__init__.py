@@ -1,10 +1,9 @@
 """Read-only Android socket holder observations."""
-from dataclasses import dataclass
 import re
 import shlex
 import subprocess
 import time
-
+from dataclasses import dataclass
 
 SCHEMA = "fritap.tlshunter/1"
 TABLES = ("tcp", "tcp6", "udp", "udp6")

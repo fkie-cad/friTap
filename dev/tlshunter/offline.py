@@ -1,11 +1,11 @@
 """Compare scoped Perfetto Binder metadata and fixture clock observations."""
 import argparse
 import csv
-from decimal import Decimal
 import json
 import re
 import subprocess
 import time
+from decimal import Decimal
 
 from . import SCHEMA, lead_time_bounds
 

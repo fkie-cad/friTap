@@ -1,10 +1,10 @@
 """Loopback HTTPS server for the owned Android emulator fixture."""
 import argparse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
 import ssl
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class FixtureHandler(BaseHTTPRequestHandler):

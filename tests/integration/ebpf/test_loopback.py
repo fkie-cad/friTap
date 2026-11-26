@@ -23,8 +23,8 @@ from friTap.backends import ebpf_native
 from friTap.config import FriTapConfig
 from friTap.core import CoreController
 from friTap.events import ErrorEvent
-from friTap.session import CaptureLifecycleEvent
 from friTap.flow.tap_reader import TapReader
+from friTap.session import CaptureLifecycleEvent
 from friTap.synthetic_endpoints import SYNTHETIC_SERVER_PORT, is_synthetic_ip
 
 pytestmark = pytest.mark.skipif(
