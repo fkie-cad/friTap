@@ -9,8 +9,8 @@
     },
     "scripts": {
         "prepare": "npm run build",
-        "build": "frida-compile agent/fritap_agent.ts -o friTap/fritap_agent.js",
-        "build:memscan": "frida-compile agent/memory_scan_agent.ts -o friTap/fritap_memscan.js",
+        "build": "frida-compile agent/fritap_agent.ts -S -o friTap/fritap_agent.js",
+        "build:memscan": "frida-compile agent/memory_scan_agent.ts -S -o friTap/fritap_memscan.js",
         "build:full": "./dev/compile_agent.sh full",
         "watch": "frida-compile agent/fritap_agent.ts -o friTap/_fritap_agent.js -w",
         "test:agent": "node --import tsx --test \"agent/**/*.test.ts\" \"tests/agent/**/*.test.ts\"",
@@ -24,16 +24,16 @@
         "friTap"
     ],
     "devDependencies": {
-        "@types/frida-gum": "19.10.0",
+        "@types/frida-gum": "19.13.0",
         "@types/node": "^18",
         "@types/source-map-support": "^0.5.6",
-        "frida-compile": "19.0.5",
+        "frida-compile": "19.1.0",
         "source-map": "^0.7.4",
         "tsx": "^4.19.2",
         "typescript": "5.8.2"
     },
     "dependencies": {
-        "frida": "^17.8.0",
+        "frida": "^17.22.0",
         "frida-java-bridge": "7.1.0",
         "frida-objc-bridge": "^8.0.6",
         "util": "^0.12.5"

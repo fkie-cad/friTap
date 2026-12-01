@@ -655,13 +655,19 @@ friTap spawn-gates every profile package, then force-stops the non-target
 delegate packages so they respawn under friTap and are hooked from their first
 connection. Profile processes still running afterwards are attached late
 (their existing connections cannot be decrypted). `shared_system` processes
-mix many apps' traffic and are only reported, never hooked. The capture keeps
+mix many apps' traffic and are only reported, never hooked (unless
+`--include-shared-delegates`: then their keys go to `<keylog>.shared` only). The capture keeps
 running after the target exits while an instrumented helper process lives.
 If the device has the USAP pool enabled, friTap prints the command to disable
 it, since pre-forked processes can escape spawn gating.
 
 Why apps delegate, how discovery assigns roles, the profile format and
 measured results: [Process discovery](../advanced/process-discovery.md).
+
+You do not have to know in advance: when an Android capture without a profile
+ends with no TLS keys (or the app exits right after start), friTap prints a
+`[Hint]` with the discovery commands to run next. See
+[When friTap suggests discovery](../advanced/process-discovery.md#when-fritap-suggests-discovery).
 
 ### Storage Management
 

@@ -8,10 +8,12 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "baseUrl": ".",
+    // No `baseUrl`: the TypeScript inside frida-core >= 17.22 rejects it
+    // (TS5102), and `paths` entries must then be relative (TS5090). Relative
+    // `paths` resolve against this file's directory (supported since TS 4.1).
     "paths": {
-      "frida-java-bridge": ["agent/shims/frida-java-bridge"],
-      "frida-objc-bridge": ["agent/shims/frida-objc-bridge"]
+      "frida-java-bridge": ["./agent/shims/frida-java-bridge"],
+      "frida-objc-bridge": ["./agent/shims/frida-objc-bridge"]
     }
   }
 }

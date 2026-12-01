@@ -121,6 +121,36 @@
               "null"
             ]
           },
+          "hints": {
+            "description": "friTap's next-step suggestions (present only when it made one). Codes no_keys / target_exited_early: the app likely hands its TLS to another process; call next_tool (discover_processes with write_profile), then start_capture with that profile.",
+            "items": {
+              "properties": {
+                "code": {
+                  "description": "no_keys | target_exited_early (open set).",
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "next_tool": {
+                  "description": "The agent tool that acts on this hint, e.g. discover_processes; null if none.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "suggestions": {
+                  "description": "Suggested shell commands (friTap CLI / tlslibhunter).",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
           "hook_status": {
             "description": "attached once any protocol's hooks attached (not proof of traffic; see protocols_in_use).",
             "enum": [
@@ -395,6 +425,13 @@
       "discover_processes_params": {
         "additionalProperties": false,
         "properties": {
+          "baseline": {
+            "default": 0,
+            "description": "Idle seconds sampled first; sockets new afterwards rank first (keep the app idle, then use it).",
+            "maximum": 60,
+            "minimum": 0,
+            "type": "number"
+          },
           "device": {
             "description": "adb serial; 'usb' or omitted = adb's default device.",
             "minLength": 1,
@@ -413,6 +450,11 @@
             "minLength": 1,
             "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$",
             "type": "string"
+          },
+          "probe": {
+            "default": false,
+            "description": "Run tlsLibHunter's binder probe first (attaches Frida, launches the app) to find more delegate apps.",
+            "type": "boolean"
           },
           "write_profile": {
             "description": "Save the profile as this .json path under the sandbox root, for start_capture(profile=...).",
@@ -468,6 +510,13 @@
           },
           "duration_s": {
             "type": "integer"
+          },
+          "gaps": {
+            "description": "What discovery could not see (code: no_root, fd_visibility_incomplete, maps_unavailable, socket_table_unavailable, foreground_unavailable; untrusted.detail).",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
           },
           "package": {
             "type": "string"
@@ -1719,6 +1768,11 @@
             "minLength": 1,
             "type": "string"
           },
+          "include_shared_delegates": {
+            "default": false,
+            "description": "With profile: also hook the profile's shared system processes; their keys go to keys.log.shared, never the .tap (--include-shared-delegates). Needs server --allow-shared-delegates.",
+            "type": "boolean"
+          },
           "profile": {
             "description": "Android device only: tlsLibHunter discovery profile JSON under the sandbox root (discover_processes write_profile); also captures its siblings/delegates (--profile).",
             "minLength": 1,
@@ -1876,6 +1930,36 @@
               "integer",
               "null"
             ]
+          },
+          "hints": {
+            "description": "friTap's next-step suggestions (present only when it made one). Codes no_keys / target_exited_early: the app likely hands its TLS to another process; call next_tool (discover_processes with write_profile), then start_capture with that profile.",
+            "items": {
+              "properties": {
+                "code": {
+                  "description": "no_keys | target_exited_early (open set).",
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "next_tool": {
+                  "description": "The agent tool that acts on this hint, e.g. discover_processes; null if none.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "suggestions": {
+                  "description": "Suggested shell commands (friTap CLI / tlslibhunter).",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
           },
           "hook_status": {
             "description": "attached once any protocol's hooks attached (not proof of traffic; see protocols_in_use).",

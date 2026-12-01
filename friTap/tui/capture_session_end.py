@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from friTap.constants import build_infrastructure_display_filter
 from friTap.events import ERROR_SEVERITY_ERROR, ERROR_SEVERITY_FATAL
 from friTap.tui.themes import c
 
 from .capture_results import KEYLOG_TOTAL_STAT, _pcap_has_packets
+from .discovery_guidance import DiscoverySnapshot
 from .modals.alert_modal import AlertModal
 
 try:
@@ -44,6 +45,8 @@ class _EndedSession:
     is_mobile: bool
     pcap_has_packets: bool
     pcap_empty: bool
+    # Target, device, mode and TLS key count for the process-discovery offer.
+    discovery: DiscoverySnapshot = field(default_factory=DiscoverySnapshot)
 
 
 class SessionEndMixin:
@@ -61,6 +64,7 @@ class SessionEndMixin:
         """
         if self._is_stale_session(generation):
             return
+        self._cancel_live_discovery_hint()
         # See restart_when_stopped.
         restart = self._restart_after_stop
         self._restart_after_stop = None
@@ -85,6 +89,10 @@ class SessionEndMixin:
         decrypt_offer = self._decrypt_offer(ended, restart)
         if decrypt_offer is not None:
             modal_queue.append(decrypt_offer)
+        self._remember_ended_discovery(ended.discovery)
+        discovery_offer = self._discovery_offer(ended.discovery, restart)
+        if discovery_offer is not None:
+            modal_queue.append(discovery_offer)
 
         # The wizard relaunches only after the last modal, so none lands on top of it.
         self._show_modals_sequentially(modal_queue, on_complete=restart)
@@ -134,6 +142,7 @@ class SessionEndMixin:
             is_mobile=is_mobile,
             pcap_has_packets=pcap_has_packets,
             pcap_empty=bool(decrypt_pcap) and not pcap_has_packets,
+            discovery=self._discovery_snapshot(state),
         )
 
     @staticmethod
@@ -169,6 +178,10 @@ class SessionEndMixin:
         state.live = False
         state.live_mode = ""
         state.full_capture = False
+        # A later capture must not silently become a profile capture.
+        state.target_package = ""
+        state.profile_path = ""
+        state.also_packages = []
 
     def _show_stopped_state(self, restart) -> None:
         """Reset the status bar and menu, enter STOPPED and log the session end."""

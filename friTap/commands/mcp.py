@@ -3,6 +3,7 @@
 
     fritap mcp --root ./captures
     fritap mcp --http --port 8765 --allow-capture --allow-target 'com.example.*'
+    fritap mcp --http --host 0.0.0.0 --token T --allowed-origin https://app.example
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from friTap.agent_api.adapters.bind_policy import (
     enforce_bind_policy,
 )
 from friTap.agent_api.adapters.server_options import (
+    add_http_header_options,
     add_server_options,
     build_context,
     is_server_invocation,
@@ -32,6 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_server_options(parser)
     parser.add_argument("--http", action="store_true", help="Use streamable HTTP instead of stdio.")
     add_network_options(parser, default_port=mcp_server.DEFAULT_HTTP_PORT)
+    add_http_header_options(parser)
     return parser
 
 
@@ -51,7 +54,8 @@ def run_mcp_cli(argv: Sequence[str]) -> int:
         return EXIT_USAGE_ERROR
     context = build_context(ns)
     if ns.http:
-        mcp_server.serve_http(registry, context, host=ns.host, port=ns.port, token=ns.token)
+        mcp_server.serve_http(registry, context, host=ns.host, port=ns.port, token=ns.token,
+                              allowed_origins=ns.allowed_origin, allowed_hosts=ns.allowed_host)
     else:
         mcp_server.serve_stdio(registry, context)
     return EXIT_OK

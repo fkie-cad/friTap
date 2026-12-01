@@ -53,8 +53,9 @@ parameters as a JSON object (snake_case keys, e.g. `duration_s`).
 
    Android apps whose TLS runs in sibling or delegate processes: run
    `fritap q discover_processes --package com.example.app --device usb
-   --duration-s 20 --write-profile profile.json` (use the app meanwhile; needs
-   tlsLibHunter discovery, else `missing_dependency`), then pass
+   --duration-s 20 --baseline 5 --write-profile profile.json` (keep the app
+   idle for the baseline, then use it; needs tlsLibHunter discovery, else
+   `missing_dependency`; `gaps` says what discovery could not see), then pass
    `"profile": "profile.json"` (and/or `"also_package": [...]`) to
    `start_capture`. Candidate names come from the device: they sit under
    `untrusted`.
@@ -107,6 +108,10 @@ parameters as a JSON object (snake_case keys, e.g. `duration_s`).
    - `records`, per-protocol `data_events` / `data_bytes`: is data flowing?
    - Ended sessions: `ended_by` is `target_exited` (exit code 3, normal),
      `duration`, `stopped` or `error`. Only `error` is a failure.
+   - `hints` (optional): a hint with code `no_keys` or `target_exited_early`
+     means the Android app likely hands its TLS to another process. Run
+     `discover_processes` (the hint's `next_tool`) with `write_profile`, then
+     `start_capture` with that `profile` (see `fritap-android`).
 
 5. **Mark phases** before each user action you drive (MCP/REST only):
    `mark_phase` with `{"session_id": "...", "label": "login"}`. Labels are

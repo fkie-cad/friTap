@@ -1,5 +1,5 @@
 📦
-2139358 /agent/fritap_agent.js
+2118475 /agent/fritap_agent.js
 ✄
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -2233,13 +2233,12 @@ function sanitizeDetachSummary(value) {
   return kept > 0 ? summary : void 0;
 }
 var DetachReportBuilder = class {
-  progress;
-  startedAt = Date.now();
-  steps = [];
-  logs = [];
-  droppedLogs = 0;
   constructor(progress) {
     this.progress = progress;
+    this.startedAt = Date.now();
+    this.steps = [];
+    this.logs = [];
+    this.droppedLogs = 0;
   }
   /** Run `fn` as a named step: timed, isolated, its return value kept as the summary. */
   step(name, fn) {
@@ -2531,8 +2530,10 @@ function protocolMatches(hookProtocol, requested) {
   return false;
 }
 var HookRegistry = class {
-  _hooks = [];
-  _cache = /* @__PURE__ */ new Map();
+  constructor() {
+    this._hooks = [];
+    this._cache = /* @__PURE__ */ new Map();
+  }
   /**
    * Register a new hook.
    *
@@ -15884,22 +15885,13 @@ function findErrnoLocation() {
   return NULL;
 }
 var NativeSocketObserver = class {
-  cm;
-  state;
-  attachedGroups = /* @__PURE__ */ new Map();
-  closedFdBuffer = Memory.alloc(CLOSED_FD_RING_SIZE * 4);
-  udpPeerBuffer = Memory.alloc(UDP_PEER_RING_SIZE * SOCKADDR_SLOT_SIZE);
-  scopePush;
-  scopePop;
-  recoverFd;
-  closedSkip;
-  drainClosed;
-  udpSkip;
-  drainUdp;
   /** Kept alive for the process lifetime: the listeners point into this module and its state. */
   constructor(cm2, state3) {
     this.cm = cm2;
     this.state = state3;
+    this.attachedGroups = /* @__PURE__ */ new Map();
+    this.closedFdBuffer = Memory.alloc(CLOSED_FD_RING_SIZE * 4);
+    this.udpPeerBuffer = Memory.alloc(UDP_PEER_RING_SIZE * SOCKADDR_SLOT_SIZE);
     const exclusive = { scheduling: "exclusive" };
     this.scopePush = new NativeFunction(cm2.ft_scope_push, "void", ["size_t", "pointer"], exclusive);
     this.scopePop = new NativeFunction(cm2.ft_scope_pop, "int", ["size_t", "pointer"], exclusive);
@@ -16817,7 +16809,9 @@ init_node_globals();
 // agent/shared/hooking_pipeline.ts
 init_node_globals();
 var HookingPipeline = class {
-  strategies = [];
+  constructor() {
+    this.strategies = [];
+  }
   /**
    * Add a strategy to the pipeline. Strategies are sorted by priority
    * (highest first) on each call to hookModuleAsync().
@@ -16907,8 +16901,10 @@ var defaultPipeline = new HookingPipeline();
 // agent/shared/strategies/symbol_strategy.ts
 init_node_globals();
 var SymbolStrategy = class {
-  name = "symbol";
-  priority = 100;
+  constructor() {
+    this.name = "symbol";
+    this.priority = 100;
+  }
   async tryHookAsync(moduleName, libraryType, functions) {
     const hooked = [];
     const errors2 = [];
@@ -20140,10 +20136,10 @@ function markIncomplete(status, reason) {
   devlog_debug(`[PatternStrategy] scan incomplete: ${reason}`);
 }
 var PatternStrategy = class {
-  name = "pattern";
-  priority = 80;
-  patternData = null;
   constructor(patternData) {
+    this.name = "pattern";
+    this.priority = 80;
+    this.patternData = null;
     if (patternData) {
       this.patternData = patternData;
     }
@@ -20329,8 +20325,10 @@ var TLS_INDICATORS = [
   "tls13_hkdf_expand_label"
 ];
 var MemoryScanStrategy = class {
-  name = "memory_scan";
-  priority = 40;
+  constructor() {
+    this.name = "memory_scan";
+    this.priority = 40;
+  }
   /**
    * Resolve true as soon as the pattern is found anywhere in [base, base+size),
    * false otherwise. Wraps the async Memory.scan so the JS thread yields between
@@ -20491,13 +20489,11 @@ init_node_globals();
 // agent/shared/lru.ts
 init_node_globals();
 var LruMap = class {
-  _max;
-  _onEvict;
-  _map = /* @__PURE__ */ new Map();
   /** `onEvict` is told about every entry dropped for capacity (not delete()/overwrite). */
   constructor(_max, _onEvict) {
     this._max = _max;
     this._onEvict = _onEvict;
+    this._map = /* @__PURE__ */ new Map();
   }
   get(key) {
     const val = this._map.get(key);
@@ -20546,10 +20542,9 @@ var LruMap = class {
   }
 };
 var FifoSet = class {
-  _max;
-  _set = /* @__PURE__ */ new Set();
   constructor(_max) {
     this._max = _max;
+    this._set = /* @__PURE__ */ new Set();
   }
   has(value) {
     return this._set.has(value);
@@ -21024,14 +21019,11 @@ function recordJoinFields(record) {
   return join;
 }
 var CallerStackCache = class {
-  deps;
-  entries;
-  threadNames = new LruMap(THREAD_NAME_CACHE_MAX);
-  droppedUnsent = 0;
-  /** Entries captured but not sent yet (lets callers skip per-record work when zero). */
-  heldCount = 0;
   constructor(deps, capacity = CALLER_STACK_CACHE_MAX) {
     this.deps = deps;
+    this.threadNames = new LruMap(THREAD_NAME_CACHE_MAX);
+    this.droppedUnsent = 0;
+    this.heldCount = 0;
     this.entries = new LruMap(capacity, (_key, entry) => this.noteDropped(entry, "evicted"));
   }
   /** Capture (once per sslKey+generation) and send when the policy allows. True when newly captured. */
@@ -21305,13 +21297,10 @@ init_node_globals();
 // agent/shared/ssl_fd_cache.ts
 init_node_globals();
 var SslFdCache = class {
-  maxEntries;
-  /** SSL object (pointer string) -> fd. Map order doubles as LRU order. */
-  fdBySsl = /* @__PURE__ */ new Map();
-  /** fd -> the SSL objects currently cached with it (kept in sync with fdBySsl). */
-  sslsByFd = /* @__PURE__ */ new Map();
   constructor(maxEntries) {
     this.maxEntries = maxEntries;
+    this.fdBySsl = /* @__PURE__ */ new Map();
+    this.sslsByFd = /* @__PURE__ */ new Map();
   }
   get size() {
     return this.fdBySsl.size;
@@ -21969,9 +21958,6 @@ var GNUTLS_SEND_RETRY_CODES = [GNUTLS_E_AGAIN, GNUTLS_E_INTERRUPTED];
 var MAX_PENDING_SEND_BYTES = 64 * 1024;
 var MAX_PENDING_SEND_SESSIONS = 64;
 var BufferedSendTracker = class {
-  retryCodes;
-  maxPendingBytes;
-  pending;
   constructor(retryCodes = GNUTLS_SEND_RETRY_CODES, maxSessions = MAX_PENDING_SEND_SESSIONS, maxPendingBytes = MAX_PENDING_SEND_BYTES) {
     this.retryCodes = retryCodes;
     this.maxPendingBytes = maxPendingBytes;
@@ -22105,12 +22091,10 @@ function walkLoadCommands(cmds, ncmds) {
 }
 var sectionKey = (segname, sectname) => `${segname},${sectname}`;
 var MachOImage = class {
-  mod;
-  commands;
-  sections = null;
   constructor(mod, commands) {
     this.mod = mod;
     this.commands = commands;
+    this.sections = null;
   }
   get uuid() {
     return this.commands.uuid;
@@ -23000,12 +22984,10 @@ function unreadableIfShort(decoded, readInFull) {
   return decoded === null && !readInFull ? DECODE_UNREADABLE : decoded;
 }
 var LabelSelfCheck = class {
-  isKnown;
-  limit;
-  mismatches = 0;
   constructor(isKnown, limit) {
     this.isKnown = isKnown;
     this.limit = limit;
+    this.mismatches = 0;
   }
   observe(label) {
     if (this.isKnown(label)) {
@@ -23582,9 +23564,6 @@ function twoByteHasModrm(op) {
   return true;
 }
 var Cursor = class {
-  code;
-  pos;
-  end;
   constructor(code4, pos, end) {
     this.code = code4;
     this.pos = pos;
@@ -24449,16 +24428,12 @@ function asWords(bytes, length) {
   return bytes.byteOffset % 4 === 0 ? new Uint32Array(bytes.buffer, bytes.byteOffset, length / 4) : new Uint32Array(bytes.slice(0, length).buffer);
 }
 var UnwindFunctionTable = class {
-  table;
-  textStart;
-  textEnd;
-  readBytes;
-  splits = /* @__PURE__ */ new Map();
   constructor(table, textStart, textEnd, readBytes4) {
     this.table = table;
     this.textStart = textStart;
     this.textEnd = textEnd;
     this.readBytes = readBytes4;
+    this.splits = /* @__PURE__ */ new Map();
   }
   get starts() {
     return this.table.starts;
@@ -24494,8 +24469,6 @@ var UnwindFunctionTable = class {
   }
 };
 var MachOUnwindFunctionBounds = class _MachOUnwindFunctionBounds {
-  base;
-  table;
   constructor(base, table) {
     this.base = base;
     this.table = table;
@@ -24537,8 +24510,6 @@ var PT_GNU_EH_FRAME = 1685382480;
 var DW_EH_PE_udata4 = 3;
 var DW_EH_PE_datarel_sdata4 = 59;
 var EhFrameFunctionTable = class _EhFrameFunctionTable {
-  hdr;
-  count;
   constructor(hdr, count) {
     this.hdr = hdr;
     this.count = count;
@@ -24654,31 +24625,25 @@ function findLandingPadEnd(readU323, addr, upperBound, maxForward = LANDING_PAD_
   return null;
 }
 var ChunkedWordReader = class {
-  readBytes;
-  length;
-  lo;
-  hi;
-  backChunk;
-  forwardChunk;
-  chunks = [];
   constructor(readBytes4, length, origin, firstChunk = LANDING_PAD_FIRST_CHUNK_BYTES) {
     this.readBytes = readBytes4;
     this.length = length;
+    this.chunks = [];
+    this.read = (at) => {
+      if (at < 0 || at + 4 > this.length)
+        return null;
+      while (at < this.lo)
+        if (!this.load(Math.max(0, this.lo - this.nextBackChunk()), this.lo))
+          return null;
+      while (at + 4 > this.hi)
+        if (!this.load(this.hi, Math.min(this.length, this.hi + this.nextForwardChunk())))
+          return null;
+      const chunk = this.chunks.find((c) => at >= c.from && at + 4 <= c.from + c.view.byteLength);
+      return chunk.view.getUint32(at - chunk.from, true);
+    };
     this.lo = this.hi = origin;
     this.backChunk = this.forwardChunk = firstChunk;
   }
-  read = (at) => {
-    if (at < 0 || at + 4 > this.length)
-      return null;
-    while (at < this.lo)
-      if (!this.load(Math.max(0, this.lo - this.nextBackChunk()), this.lo))
-        return null;
-    while (at + 4 > this.hi)
-      if (!this.load(this.hi, Math.min(this.length, this.hi + this.nextForwardChunk())))
-        return null;
-    const chunk = this.chunks.find((c) => at >= c.from && at + 4 <= c.from + c.view.byteLength);
-    return chunk.view.getUint32(at - chunk.from, true);
-  };
   nextBackChunk() {
     const size = this.backChunk;
     this.backChunk *= 2;
@@ -24701,7 +24666,9 @@ var ChunkedWordReader = class {
   }
 };
 var IntervalCache = class {
-  entries = [];
+  constructor() {
+    this.entries = [];
+  }
   get size() {
     return this.entries.length;
   }
@@ -24721,10 +24688,9 @@ var IntervalCache = class {
   }
 };
 var LandingPadScanner = class {
-  readBytes;
-  found = new IntervalCache();
   constructor(readBytes4) {
     this.readBytes = readBytes4;
+    this.found = new IntervalCache();
   }
   bounds(off, execSpan) {
     const cached = this.found.find(off);
@@ -24751,11 +24717,9 @@ var LandingPadScanner = class {
   }
 };
 var LandingPadFunctionBounds = class {
-  mod;
-  scanner;
-  execRanges = null;
   constructor(mod) {
     this.mod = mod;
+    this.execRanges = null;
     this.scanner = new LandingPadScanner((from2, len) => mod.base.add(from2).readByteArray(len));
   }
   bounds(addr) {
@@ -24773,7 +24737,7 @@ var LandingPadFunctionBounds = class {
   }
   /** The r-x range holding `addr` as module offsets clipped to the module, or null. */
   execSpan(addr) {
-    this.execRanges ??= this.mod.enumerateRanges("r-x");
+    this.execRanges ?? (this.execRanges = this.mod.enumerateRanges("r-x"));
     const range = this.execRanges.find((r) => addr.compare(r.base) >= 0 && addr.compare(r.base.add(r.size)) < 0);
     if (range === void 0)
       return null;
@@ -24784,8 +24748,6 @@ var LandingPadFunctionBounds = class {
   }
 };
 var FallbackFunctionBounds = class {
-  primary;
-  fallback;
   constructor(primary, fallback) {
     this.primary = primary;
     this.fallback = fallback;
@@ -25059,16 +25021,12 @@ function defaultDeps() {
   };
 }
 var LearnedModuleCache = class {
-  entries;
-  deps;
-  // Only modules an entry was learned for are worth parsing the ELF build id of.
-  cachedModules;
-  acceptedFromCache = /* @__PURE__ */ new Map();
-  alreadyReported = /* @__PURE__ */ new Map();
-  cacheHitSent = /* @__PURE__ */ new Set();
-  pending = /* @__PURE__ */ new Map();
-  flushScheduled = false;
   constructor(raw, deps = {}) {
+    this.acceptedFromCache = /* @__PURE__ */ new Map();
+    this.alreadyReported = /* @__PURE__ */ new Map();
+    this.cacheHitSent = /* @__PURE__ */ new Set();
+    this.pending = /* @__PURE__ */ new Map();
+    this.flushScheduled = false;
     this.entries = isPlainObject2(raw) ? raw : {};
     this.deps = { ...defaultDeps(), ...deps };
     this.cachedModules = new Set(Object.values(this.entries).map((entry) => isPlainObject2(entry) ? entry.module : null));
@@ -26588,33 +26546,16 @@ function get_CPU_specific_pattern(default_pattern) {
   return null;
 }
 var PatternBasedHooking = class {
-  found_ssl_log_secret;
-  no_hooking_success;
-  // Flips to true ONLY when every outer-cascade branch (primary → fallback →
-  // second_fallback) has resolved. Distinguishes the initial pre-scan state
-  // (no_hooking_success === true from the constructor, cascade hasn't even
-  // started) from "scan finished, nothing matched". Read by
-  // agent/shared/boringssl_pattern_hook.ts:pollPatternOutcome so it stops
-  // emitting a premature "tier 3 exhausted" before Memory.scan has had a
-  // chance to run on slow targets like libmonochrome_64.so (~200 MB).
-  cascadeCompleted = false;
-  // Entry address of the hooked match, so callers can cache it.
-  matchedAddress = null;
-  module;
-  patterns = {};
-  // Keyed as `${range.base}-${range.size}|${pattern_name}` so each pattern
-  // variant gets its own dedup namespace. Otherwise the primary pass
-  // populates the cache for every readable range, and fallback /
-  // second_fallback inner-cascade passes immediately resolve "no match"
-  // (every range gets skipped) — the bug that caused --modern to miss
-  // ssl_log_secret in libmonochrome_64.so even with correct patterns.
-  rescannedRanges = /* @__PURE__ */ new Set();
   recordMatch(address) {
     this.found_ssl_log_secret = true;
     this.no_hooking_success = false;
     this.matchedAddress = address;
   }
   constructor(module) {
+    this.cascadeCompleted = false;
+    this.matchedAddress = null;
+    this.patterns = {};
+    this.rescannedRanges = /* @__PURE__ */ new Set();
     this.found_ssl_log_secret = false;
     this.module = module;
     if (this.module === null) {
@@ -29154,10 +29095,9 @@ function thumbFunctionEnd(bytes, base) {
   return limit;
 }
 var PcRelativeTracker = class {
-  readU32;
-  pending = /* @__PURE__ */ new Map();
   constructor(readU323) {
     this.readU32 = readU323;
+    this.pending = /* @__PURE__ */ new Map();
   }
   /** Feed one instruction; returns the absolute address an `add Rx, pc` materialises, else null. */
   step(insn) {
@@ -29699,19 +29639,14 @@ function isAllZero(bytes) {
   return new Uint8Array(bytes).every((b) => b === 0);
 }
 var NssKeylogHookState = class {
-  mod;
-  writer;
-  version;
-  findExport;
-  labelCheck = new LabelSelfCheck(isKnownLabel, LABEL_MISMATCH_LIMIT);
-  lines = new FifoSet(MAX_DEDUPE_LINES);
-  /** undefined: not looked up yet; null: the exports are missing (remembered, not re-enumerated per call). */
-  pk11 = void 0;
   constructor(mod, writer, version, findExport) {
     this.mod = mod;
     this.writer = writer;
     this.version = version;
     this.findExport = findExport;
+    this.labelCheck = new LabelSelfCheck(isKnownLabel, LABEL_MISMATCH_LIMIT);
+    this.lines = new FifoSet(MAX_DEDUPE_LINES);
+    this.pk11 = void 0;
   }
   /** PK11_ExtractKeyValue + PK11_GetKeyData, what pre-3.115 ssl3_RecordKeyLog itself calls. */
   readSymKey(key) {
@@ -29879,8 +29814,6 @@ var ALL_ZERO_RE = /^0+$/;
 var ATTRIBUTION_WINDOW_BIG = BigInt(ATTRIBUTION_WINDOW);
 var CLIENT_RANDOM_LENGTH_BIG = BigInt(CLIENT_RANDOM_LENGTH);
 var NssTrackedSockets = class {
-  // Insertion order is eviction order: reads use peek()/has(), which never promote.
-  records;
   constructor(maxSockets = MAX_TRACKED_SOCKETS) {
     this.records = new LruMap(maxSockets);
   }
@@ -29944,19 +29877,15 @@ function isPlausibleClientRandomOffset(offset) {
   return typeof offset === "number" && Number.isInteger(offset) && offset > 0 && offset < ATTRIBUTION_WINDOW && offset % 4 === 0;
 }
 var NssClientRandomLearner = class {
-  events;
-  quorum;
-  sockets;
-  /** sslSocket address -> offset it validated at (distinct addresses vote once). */
-  votes = /* @__PURE__ */ new Map();
-  votedOffsets = /* @__PURE__ */ new Set();
-  accepted = null;
-  disagreement = false;
-  mismatches = 0;
   constructor(events = {}, quorum = ACCEPTANCE_QUORUM, sockets = new NssTrackedSockets()) {
     this.events = events;
     this.quorum = quorum;
     this.sockets = sockets;
+    this.votes = /* @__PURE__ */ new Map();
+    this.votedOffsets = /* @__PURE__ */ new Set();
+    this.accepted = null;
+    this.disagreement = false;
+    this.mismatches = 0;
   }
   get acceptedOffset() {
     return this.accepted;
@@ -30087,7 +30016,6 @@ function attachGeneratedRandomObserver(generateRandom, onGenerated) {
 init_node_globals();
 var MAX_ECH_OFFSETS_PER_SOCKET = 8;
 var NssEchRandomRecorder = class {
-  sockets;
   constructor(sockets = new NssTrackedSockets()) {
     this.sockets = sockets;
   }
@@ -30167,31 +30095,11 @@ var PRDescType;
   PRDescType2[PRDescType2["PR_DESC_PIPE"] = 5] = "PR_DESC_PIPE";
 })(PRDescType || (PRDescType = {}));
 var NSS = class _NSS {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global definitions
-  static doTLS13_RTT0 = -1;
-  static SSL3_RANDOM_LENGTH = 32;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  static SSL_SESSION_get_id;
-  static getsockname;
-  static getpeername;
-  static getDescType;
-  static PR_GetNameForIdentity;
-  static get_SSL_Callback;
-  static PK11_ExtractKeyValue;
-  static PK11_GetKeyData;
-  static SS3_VERSIONS_OFFSET;
-  // an offset in the SS3.HS strucht which changes on different NSS versions
-  static SS3_VERSIONS_CR_OFFSET;
   constructor(moduleName, socket_library6, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
     if (typeof passed_library_method_mapping !== "undefined") {
       this.library_method_mapping = passed_library_method_mapping;
     } else {
@@ -30219,27 +30127,6 @@ var NSS = class _NSS {
     _NSS.getpeername = new NativeFunction(this.addresses[this.moduleName]["PR_GetPeerName"], "int", ["pointer", "pointer"]);
     _NSS.bindNativeHelpers(this.addresses[this.moduleName]);
   }
-  // SSL_SecretCallback support (resolved via SSL_GetExperimentalAPI)
-  static SSL_SecretCallback_fn = null;
-  static SSL_SecretCallback_ptr = null;
-  // Cached NSPR/libc wrappers for getPortsAndAddressesFromNSS (built once, reused per packet).
-  static _cachedSocketFns = null;
-  static secretCallbackReentryGuard = false;
-  /** The app's own secret callback per sslSocket (key: sslSocket address), called through by secret_callback. */
-  static originalSecretCallbacks = /* @__PURE__ */ new Map();
-  /** sslSocket address -> PRFileDesc of every live socket on which friTap's secret_callback is registered. */
-  static ownedSecretCallbackFds = /* @__PURE__ */ new Map();
-  /** App SSLHandshakeCallback addresses already hooked (dedupe before Interceptor.attach). */
-  static hookedAppHandshakeCallbacks = /* @__PURE__ */ new Set();
-  // Version-dependent ssl3 offset
-  static SSL3_STATE_OFFSET = 1432;
-  /** Tier-3 offset table is verified only below this version (major*1000+minor, exclusive). */
-  static TABLE_VERIFIED_BELOW = 3115;
-  /** Modules searched for NSS exports, in order (set by setExportScope). Never a global dlsym:
-   *  Gecko loads libnss3 RTLD_LOCAL, so dlsym(RTLD_DEFAULT) cannot see it (C1). */
-  static exportScope = [];
-  static cachedVersion = null;
-  static tableDisabledLogged = false;
   /** Set the modules used for module-scoped export lookup (duplicates and nulls dropped). */
   static setExportScope(modules) {
     const seen = /* @__PURE__ */ new Set();
@@ -30426,8 +30313,6 @@ var NSS = class _NSS {
       "ssl3": sslSocketFD.add(_NSS.SSL3_STATE_OFFSET)
     };
   }
-  // https://github.com/nss-dev/nss/blob/master/lib/ssl/sslimpl.h#L771
-  static ssl3OffsetsInitialized = false;
   static initSsl3Offsets() {
     if (_NSS.ssl3OffsetsInitialized)
       return;
@@ -30849,58 +30734,6 @@ var NSS = class _NSS {
       "master_secret": cwSpec.add(pointerSize2 * 5 + 24).readPointer()
     };
   }
-  /********* NSS Callbacks ************/
-  /*
-  This callback gets called whenever a SSL Handshake completed
-  
-  typedef void (*SSLHandshakeCallback)(
-          PRFileDesc *fd,
-          void *client_data);
-  */
-  static keylog_callback = new NativeCallback(function(sslSocketFD, client_data) {
-    if (typeof this !== "undefined") {
-      _NSS.ssl_RecordKeyLog(sslSocketFD);
-    } else {
-      devlog_error("[-] Error while installing ssl_RecordKeyLog() callback");
-    }
-    return 0;
-  }, "void", ["pointer", "pointer"]);
-  /**
-   * SSL_SetSecretCallback installs a callback that TLS calls when it installs new
-   * traffic secrets.
-   *
-   *
-   *
-   * SSLSecretCallback is called with the current epoch and the corresponding
-   * secret; this matches the epoch used in DTLS 1.3, even if the socket is
-   * operating in stream mode:
-   *
-   * - client_early_traffic_secret corresponds to epoch 1
-   * - {client|server}_handshake_traffic_secret is epoch 2
-   * - {client|server}_application_traffic_secret_{N} is epoch 3+N
-   *
-   * The callback is invoked separately for read secrets (client secrets on the
-   * server; server secrets on the client), and write secrets.
-   *
-   * This callback is only called if (D)TLS 1.3 is negotiated.
-   *
-   * typedef void(PR_CALLBACK *SSLSecretCallback)(
-   *   PRFileDesc *fd, PRUint16 epoch, SSLSecretDirection dir, PK11SymKey *secret,
-   *   void *arg);
-   *
-   *  More: https://github.com/nss-dev/nss/blob/master/lib/ssl/sslexp.h#L614
-   *
-   */
-  static SECRET_LABEL_MAP = {
-    "1:2": "CLIENT_EARLY_TRAFFIC_SECRET",
-    "2:2": "CLIENT_HANDSHAKE_TRAFFIC_SECRET",
-    "2:1": "SERVER_HANDSHAKE_TRAFFIC_SECRET",
-    "3:2": "CLIENT_TRAFFIC_SECRET_0",
-    "3:1": "SERVER_TRAFFIC_SECRET_0"
-  };
-  static secret_callback = new NativeCallback(function(fd, epoch, dir, secret, arg_ptr) {
-    _NSS.onSecretCallback(fd, epoch, dir, secret);
-  }, "void", ["pointer", "uint16", "int", "pointer", "pointer"]);
   /** Body of secret_callback: log the secret, then ALWAYS call through to the app's original. */
   static onSecretCallback(fd, epoch, dir, secret) {
     var sslSocketFD = NULL;
@@ -30981,53 +30814,53 @@ var NSS = class _NSS {
   }
   /********* NSS helper functions  ********/
   /**
-      * Returns a dictionary of a sockfd's "src_addr", "src_port", "dst_addr", and
-      * "dst_port".
-      * @param {pointer} sockfd The file descriptor of the socket to inspect as PRFileDesc.
-      * @param {boolean} isRead If true, the context is an SSL_read call. If
-      *     false, the context is an SSL_write call.
-      * @param {{ [key: string]: NativePointer}} methodAddresses Dictionary containing (at least) addresses for getpeername, getsockname, ntohs and ntohl
-      * @return {{ [key: string]: string | number }} Dictionary of sockfd's "src_addr", "src_port", "dst_addr",
-      *     and "dst_port".
+  * Returns a dictionary of a sockfd's "src_addr", "src_port", "dst_addr", and
+  * "dst_port".
+  * @param {pointer} sockfd The file descriptor of the socket to inspect as PRFileDesc.
+  * @param {boolean} isRead If true, the context is an SSL_read call. If
+  *     false, the context is an SSL_write call.
+  * @param {{ [key: string]: NativePointer}} methodAddresses Dictionary containing (at least) addresses for getpeername, getsockname, ntohs and ntohl
+  * @return {{ [key: string]: string | number }} Dictionary of sockfd's "src_addr", "src_port", "dst_addr",
+  *     and "dst_port".
   
     PRStatus PR_GetPeerName(
-      PRFileDesc *fd,
-      PRNetAddr *addr);
+  PRFileDesc *fd,
+  PRNetAddr *addr);
   
-      PRStatus PR_GetSockName(
-      PRFileDesc *fd,
-      PRNetAddr *addr);
+  PRStatus PR_GetSockName(
+  PRFileDesc *fd,
+  PRNetAddr *addr);
   
-      PRStatus PR_NetAddrToString(
-      const PRNetAddr *addr,
-      char *string,
-      PRUint32 size);
+  PRStatus PR_NetAddrToString(
+  const PRNetAddr *addr,
+  char *string,
+  PRUint32 size);
   
   
-      union PRNetAddr {
-      struct {
+  union PRNetAddr {
+  struct {
      PRUint16 family;
      char data[14];
-      } raw;
-      struct {
+  } raw;
+  struct {
      PRUint16 family;
      PRUint16 port;
      PRUint32 ip;
      char pad[8];
-      } inet;
-      #if defined(_PR_INET6)
-      struct {
+  } inet;
+  #if defined(_PR_INET6)
+  struct {
      PRUint16 family;
      PRUint16 port;
      PRUint32 flowinfo;
      PRIPv6Addr ip;
-      } ipv6;
-      #endif // defined(_PR_INET6)
-      };
+  } ipv6;
+  #endif // defined(_PR_INET6)
+  };
   
-      typedef union PRNetAddr PRNetAddr;
+  typedef union PRNetAddr PRNetAddr;
   
-      */
+  */
   static getPortsAndAddressesFromNSS(sockfd, isRead, methodAddresses, enable_default_fd2) {
     var message = {};
     if (enable_default_fd2 && sockfd === null) {
@@ -31072,28 +30905,6 @@ var NSS = class _NSS {
     }
     return message;
   }
-  /**
-  *
-  * typedef struct PRFileDesc {
-  *       const struct PRIOMethods *methods;
-  *       PRFilePrivate *secret;
-  *       PRFileDesc *lower;
-  *       PRFileDesc *higher;
-  *       void (*dtor) (PRFileDesc *);
-  *       PRDescIdentity identity;
-  *  } PRFileDesc;
-  *
-  * @param {*} pRFileDesc
-  * @param {*} layer_name
-  * @returns
-  */
-  /**
-   * Cache of PRFileDesc pointers known to have no SSL layer in their stack
-   * (e.g. Firefox IPC sockets over localhost). Skipping the layer traversal
-   * for these avoids repeated expensive recursion and silences noisy
-   * "error while getting SSL layer" logs for fds that will never resolve.
-   */
-  static noSslLayerFDs = new FifoSet(1024);
   /** PR_GetDescType(fd), or -1 when PR_GetDescType was not resolved (never throws on a missing binding). */
   static descTypeOf(pRFileDesc) {
     return typeof _NSS.getDescType === "function" ? _NSS.getDescType(pRFileDesc) : -1;
@@ -31379,33 +31190,6 @@ var NSS = class _NSS {
     var hex2 = _NSS.getHexString(at, _NSS.SSL3_RANDOM_LENGTH);
     return /^0+$/.test(hex2) ? "" : hex2;
   }
-  /**
-   * Extract client_random from a PRFileDesc, traversing the NSS struct chain.
-   * Reuses the same path as the keylog callback for a single source of truth.
-   * Returns empty string on any failure.
-   *
-   * Results are cached keyed by the underlying sslSocketFD pointer — that
-   * pointer identifies a unique NSS socket state struct and changes on
-   * every new connection, so cached entries cannot be stale even if the
-   * outer PRFileDesc pointer is reused by the OS after close(). An LRU
-   * bound keeps memory bounded on long-running captures.
-   */
-  static clientRandomCache = new LruMap(1024);
-  /** client_random offset learned this run or loaded from the learned cache (tier-2 source). */
-  static learnedClientRandomOffset = null;
-  /** Sticky per process: once any learner saw sockets disagree, no learner ever starts again. */
-  static clientRandomLearnerDisagreed = false;
-  /** Tier-2 learner, while it runs (null with a known offset, or when PK11_GenerateRandom is missing). */
-  static clientRandomLearner = null;
-  /** The read-only PK11_GenerateRandom hook feeding the learner and/or the ECH recorder. */
-  static randomObserverHook = null;
-  /** sslSockets the observer attributes randoms to, shared by the learner and the ECH recorder. */
-  static randomTrackedSockets = null;
-  /** Tier-2 ECH recorder (outer/inner random per socket) while the PK11_GenerateRandom hook runs. */
-  static echRecorder = null;
-  /** Secret callbacks emitted for both the inner and the outer random (teardown `echDual`). */
-  static echDualEmissions = 0;
-  static echDualLinesSent = new FifoSet(4096);
   /** Offset of ss->ssl3.hs.client_random per the source order above, or null (table or nothing). */
   static clientRandomOffsetFor(sslSocketFD, atSecretCallback) {
     var decodedOffset = nssClientRandomOffset();
@@ -31839,48 +31623,6 @@ var NSS = class _NSS {
       return message;
     });
   }
-  /***** install callbacks for key logging ******/
-  /**
-   *
-   * This callback gets only called in TLS 1.3 and newer versions
-   *
-   * @param {*} pRFileDesc
-   * @param {*} secret_label
-   * @param {*} secret
-   * @returns
-   *
-      function tls13_RecordKeyLog(pRFileDesc, secret_label, secret){
-  
-      var sslSocketFD = get_SSL_FD(pRFileDesc);
-      if(sslSocketFD == -1){
-          return;
-      }
-  
-      var sslSocketStr = parse_struct_sslSocketStr(sslSocketFD);
-  
-      var ssl3_struct = sslSocketStr.ssl3;
-      var ssl3 = parse_struct_ssl3Str(ssl3_struct);
-      
-  
-      var secret_as_hexString = get_Secret_As_HexString(secret);
-      
-  
-      log(get_Keylog_Dump(secret_label,getClientRandom(ssl3),secret_as_hexString));
-  
-  
-      return 0;
-      }
-  
-      // our old way to get the diffrent secrets from TLS 1.3 and above
-      */
-  /***** Key extraction tiers 2/3 (tier 1 lives in shared/nss_keylog_locator.ts) *****/
-  /** SSL_ImportFD addresses whose tier-2/3 hooks are installed (one install per NSS copy). */
-  static fallbackInstalledFor = /* @__PURE__ */ new Set();
-  /** sslSocket address -> PRFileDesc of every live socket carrying friTap's handshake callback (tier 3). */
-  static ownedHandshakeCallbackFds = /* @__PURE__ */ new Map();
-  /** PRFileDesc (top of stack, stable across layer pushes) -> sslSocket key, for PR_Close bookkeeping. */
-  static ownedSocketByFd = /* @__PURE__ */ new Map();
-  static teardownRegistered = false;
   /** Bind the NSPR/NSS helpers both the plaintext and the key-extraction paths use. */
   static bindNativeHelpers(fnAddrs) {
     const bind2 = (name, ret, args) => {
@@ -32239,6 +31981,53 @@ var NSS = class _NSS {
   install_tls_keys_callback_hook() {
   }
 };
+NSS.doTLS13_RTT0 = -1;
+NSS.SSL3_RANDOM_LENGTH = 32;
+NSS.SSL_SecretCallback_fn = null;
+NSS.SSL_SecretCallback_ptr = null;
+NSS._cachedSocketFns = null;
+NSS.secretCallbackReentryGuard = false;
+NSS.originalSecretCallbacks = /* @__PURE__ */ new Map();
+NSS.ownedSecretCallbackFds = /* @__PURE__ */ new Map();
+NSS.hookedAppHandshakeCallbacks = /* @__PURE__ */ new Set();
+NSS.SSL3_STATE_OFFSET = 1432;
+NSS.TABLE_VERIFIED_BELOW = 3115;
+NSS.exportScope = [];
+NSS.cachedVersion = null;
+NSS.tableDisabledLogged = false;
+NSS.ssl3OffsetsInitialized = false;
+NSS.keylog_callback = new NativeCallback(function(sslSocketFD, client_data) {
+  if (typeof this !== "undefined") {
+    NSS.ssl_RecordKeyLog(sslSocketFD);
+  } else {
+    devlog_error("[-] Error while installing ssl_RecordKeyLog() callback");
+  }
+  return 0;
+}, "void", ["pointer", "pointer"]);
+NSS.SECRET_LABEL_MAP = {
+  "1:2": "CLIENT_EARLY_TRAFFIC_SECRET",
+  "2:2": "CLIENT_HANDSHAKE_TRAFFIC_SECRET",
+  "2:1": "SERVER_HANDSHAKE_TRAFFIC_SECRET",
+  "3:2": "CLIENT_TRAFFIC_SECRET_0",
+  "3:1": "SERVER_TRAFFIC_SECRET_0"
+};
+NSS.secret_callback = new NativeCallback(function(fd, epoch, dir, secret, arg_ptr) {
+  NSS.onSecretCallback(fd, epoch, dir, secret);
+}, "void", ["pointer", "uint16", "int", "pointer", "pointer"]);
+NSS.noSslLayerFDs = new FifoSet(1024);
+NSS.clientRandomCache = new LruMap(1024);
+NSS.learnedClientRandomOffset = null;
+NSS.clientRandomLearnerDisagreed = false;
+NSS.clientRandomLearner = null;
+NSS.randomObserverHook = null;
+NSS.randomTrackedSockets = null;
+NSS.echRecorder = null;
+NSS.echDualEmissions = 0;
+NSS.echDualLinesSent = new FifoSet(4096);
+NSS.fallbackInstalledFor = /* @__PURE__ */ new Set();
+NSS.ownedHandshakeCallbackFds = /* @__PURE__ */ new Map();
+NSS.ownedSocketByFd = /* @__PURE__ */ new Map();
+NSS.teardownRegistered = false;
 
 // agent/tls/libs/nss_install.ts
 init_node_globals();
@@ -32606,11 +32395,10 @@ init_node_globals();
 init_node_globals();
 var DEFAULT_KEYLOG_REGISTRY_CAP = 4096;
 var KeylogCallbackRegistry = class {
-  maxEntries;
-  records = /* @__PURE__ */ new Map();
-  isSealed = false;
   constructor(maxEntries = DEFAULT_KEYLOG_REGISTRY_CAP) {
     this.maxEntries = maxEntries;
+    this.records = /* @__PURE__ */ new Map();
+    this.isSealed = false;
     if (!(maxEntries >= 1))
       throw new Error(`maxEntries must be >= 1, got ${maxEntries}`);
   }
@@ -32851,11 +32639,6 @@ function observeCtxDestruction(moduleName) {
   return observed;
 }
 var TrackerImpl = class {
-  ourCallback;
-  setter;
-  getter;
-  tracksLifetime;
-  observesDestruction;
   constructor(moduleName, setterAddress, ourCallback, trackLifetime) {
     this.ourCallback = ourCallback;
     this.setter = new NativeFunction(setterAddress, "void", ["pointer", "pointer"], { scheduling: "exclusive" });
@@ -33280,7 +33063,7 @@ function isLinkerNotifierHookBroken() {
     return false;
   }
 }
-var LINKER_NOTIFIER_JAVA_SKIP_WARNING = "frida's linker hook (rtld_db_dlactivity) branches into unmapped memory in this 32-bit process: skipping Android TLS Java hooks, whose first Java.use() would load libopenjdkjvmti.so and freeze the app. Any library the app loads from now on may also crash it. This is a frida-gum bug on 32-bit ARM Android (present up to at least frida 17.27.4): the Thumb hook on rtld_db_dlactivity falls back to a NULL trampoline when SELinux denies patching the linker header cave. Capture 64-bit processes where possible.";
+var LINKER_NOTIFIER_JAVA_SKIP_WARNING = "frida's linker hook (rtld_db_dlactivity) branches into unmapped memory in this 32-bit process: skipping Android TLS Java hooks, whose first Java.use() would load libopenjdkjvmti.so and freeze the app. Any library the app loads from now on may also crash it. This is a frida-gum bug on 32-bit ARM Android (present up to at least frida 17.28.1): the Thumb hook on rtld_db_dlactivity falls back to a NULL trampoline when SELinux denies patching the linker header cave. Capture 64-bit processes where possible.";
 var javaGateVerdict = null;
 function isJavaBlockedByBrokenLinkerNotifier(probe2 = isLinkerNotifierHookBroken, warn = log) {
   if (javaGateVerdict === null) {
@@ -33367,11 +33150,6 @@ function resolveSslGetClientRandomExport(moduleName) {
   return (ssl) => decodeClientRandom(ssl, exportedFunctions);
 }
 var SslPlaintextHooks = class {
-  host;
-  modifications;
-  useBioGetFd;
-  /** undefined = not resolved yet; null = the module exports no client_random API. */
-  clientRandomExport = void 0;
   /**
    * @param useBioGetFd rebind SSL_get_fd to BIO_get_fd when falling back to the
    *                    init_addresses module (Apple's libboringssl only).
@@ -33380,6 +33158,7 @@ var SslPlaintextHooks = class {
     this.host = host;
     this.modifications = modifications;
     this.useBioGetFd = useBioGetFd;
+    this.clientRandomExport = void 0;
   }
   /**
    * Peer/session metadata for one plaintext record, or null when it cannot be
@@ -33695,9 +33474,9 @@ function describeSslFdSessionFallback(moduleName, fallbacks) {
 
 // agent/legacy/tls/libs/openssl_boringssl.ts
 var ModifyReceiver = class {
-  readModification = null;
-  writeModification = null;
   constructor() {
+    this.readModification = null;
+    this.writeModification = null;
     this.listenForReadMod();
     this.listenForWriteMod();
   }
@@ -33731,28 +33510,13 @@ var ModifyReceiver = class {
   }
 };
 var OpenSSL_BoringSSL = class _OpenSSL_BoringSSL {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  SSL_SESSION_get_id;
-  SSL_CTX_set_keylog_callback;
-  keylog_callback;
-  SSL_get_fd;
-  SSL_get_session;
-  fdLess = false;
-  static modReceiver;
-  do_read_write_hooks = true;
-  // we want to hook read and write by default
-  is_base_hook;
-  is_openssl;
   constructor(moduleName, socket_library6, is_base_hook, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
+    this.fdLess = false;
+    this.do_read_write_hooks = true;
     this.module_name = moduleName;
     if (!_OpenSSL_BoringSSL.modReceiver) {
       _OpenSSL_BoringSSL.modReceiver = new ModifyReceiver();
@@ -33833,7 +33597,6 @@ var OpenSSL_BoringSSL = class _OpenSSL_BoringSSL {
   static initializePipeline(patternData, experimentalMode) {
     initializePipeline(patternData, experimentalMode);
   }
-  _plaintextHooks;
   /** The plaintext SSL_read/SSL_write(_ex) hooks, with SSL-scoped fd attribution (shared/ssl_plaintext_hooks.ts). */
   get plaintextHooks() {
     if (!this._plaintextHooks) {
@@ -33957,8 +33720,6 @@ var OpenSSL_BoringSSL = class _OpenSSL_BoringSSL {
 
 // agent/legacy/tls/platforms/android/conscrypt.ts
 var Consycrypt_BoringSSL_Android = class extends OpenSSL_BoringSSL {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     var library_method_mapping = {};
     library_method_mapping[`*${moduleName}*`] = ["SSL_CTX_new", "SSL_CTX_set_keylog_callback"];
@@ -34372,9 +34133,11 @@ function isVptrLoad(w) {
   return isLDRimmU64(w) && decodeLDRU64Imm(w) === 0;
 }
 var VtableChainTracker = class {
-  vptr = /* @__PURE__ */ new Set();
-  slotOf = /* @__PURE__ */ new Map();
-  targetSlot = /* @__PURE__ */ new Map();
+  constructor() {
+    this.vptr = /* @__PURE__ */ new Set();
+    this.slotOf = /* @__PURE__ */ new Map();
+    this.targetSlot = /* @__PURE__ */ new Map();
+  }
   /** Slot of the vtable entry held in `reg`, or null when `reg` was not built by the chain. */
   slotIn(reg) {
     return this.targetSlot.get(reg) ?? null;
@@ -34568,7 +34331,7 @@ function uniqueSlotTarget(img, aps, slot) {
       continue;
     if (picked !== null && picked.target !== target)
       return null;
-    picked ??= { ap, target };
+    picked ?? (picked = { ap, target });
   }
   return picked;
 }
@@ -34688,9 +34451,6 @@ function rangeStart(mod, range) {
   return Number(range.base.sub(mod.base).toString());
 }
 var ModuleFizzImage = class {
-  mod;
-  code;
-  read;
   constructor(mod) {
     this.mod = mod;
     this.read = boundedModuleReader(mod);
@@ -34753,10 +34513,6 @@ function relativeRefNeedles(target, chunkStart, chunkLen) {
   });
 }
 var ModuleFizzSearch = class {
-  mod;
-  status;
-  dataRanges;
-  rodataRanges;
   constructor(mod, status = { complete: true }) {
     this.mod = mod;
     this.status = status;
@@ -34972,22 +34728,18 @@ function prefixIndexKey(alg, hashHex) {
   return `${alg}|${hashHex}`;
 }
 var FizzHandshakeBinder = class {
-  hash;
-  emit;
-  contexts = new LruMap(MAX_CONTEXTS, (_key, ctx) => this.unindex(ctx));
-  /** alg|prefix hash -> contexts with that transcript prefix (filled lazily, per algorithm). */
-  byPrefixHash = /* @__PURE__ */ new Map();
-  carried = /* @__PURE__ */ new Map();
-  pending = [];
-  lines = new FifoSet(MAX_DEDUPE_LINES2);
-  boundRandoms = new FifoSet(MAX_DEDUPE_LINES2);
-  probeSeen = /* @__PURE__ */ new Set();
-  counts = { contexts: 0, handshakes: 0, bound: 0, carried: 0, droppedPending: 0, lines: 0, f1: 0 };
-  /** Transcript state changed since the pending queue was last retried. */
-  transcriptChanged = false;
   constructor(hash, emit3) {
     this.hash = hash;
     this.emit = emit3;
+    this.contexts = new LruMap(MAX_CONTEXTS, (_key, ctx) => this.unindex(ctx));
+    this.byPrefixHash = /* @__PURE__ */ new Map();
+    this.carried = /* @__PURE__ */ new Map();
+    this.pending = [];
+    this.lines = new FifoSet(MAX_DEDUPE_LINES2);
+    this.boundRandoms = new FifoSet(MAX_DEDUPE_LINES2);
+    this.probeSeen = /* @__PURE__ */ new Set();
+    this.counts = { contexts: 0, handshakes: 0, bound: 0, carried: 0, droppedPending: 0, lines: 0, f1: 0 };
+    this.transcriptChanged = false;
   }
   /**
    * Whether the next append of `contextKey` may be stored, so the caller should
@@ -35304,16 +35056,14 @@ function recordTranscriptAppend(binder, contextKey, head) {
     binder.onTranscriptAppend(contextKey, whole.bytes, whole.total);
 }
 var FizzHookSet = class {
-  mod;
-  binder;
-  labelCheck = newFizzLabelSelfCheck();
-  listeners = [];
-  derive = null;
-  deriveAt = null;
-  lastPendingLogged = 0;
   constructor(mod, binder) {
     this.mod = mod;
     this.binder = binder;
+    this.labelCheck = newFizzLabelSelfCheck();
+    this.listeners = [];
+    this.derive = null;
+    this.deriveAt = null;
+    this.lastPendingLogged = 0;
   }
   attachTranscript(at) {
     const binder = this.binder;
@@ -35791,8 +35541,8 @@ function afterCallsTo(words, base, target) {
   let consumes = false, returns = false;
   for (let i = firstCallWhere(words, base, 0, (t) => t === target); i >= 0; i = firstCallWhere(words, base, i + 1, (t) => t === target)) {
     const effect = effectAfterCall(words, base, i, true);
-    consumes ||= effect === "consumes";
-    returns ||= effect === "returns";
+    consumes || (consumes = effect === "consumes");
+    returns || (returns = effect === "returns");
   }
   return { consumes, returns };
 }
@@ -36059,13 +35809,11 @@ function noticeMissOnce(moduleName, deps) {
   deps.warn(`[!] ${moduleName}: BoringSSL SSL_read/SSL_write not located; TCP TLS plaintext unavailable (keys only). Supply them via --offsets; see ${BORINGSECRETHUNTER_DOCS}`);
 }
 var PlaintextApiMerge = class {
-  mod;
-  deps;
-  api = { sslRead: null, sslWrite: null };
-  sources = { SSL_read: null, SSL_write: null };
   constructor(mod, deps) {
     this.mod = mod;
     this.deps = deps;
+    this.api = { sslRead: null, sslWrite: null };
+    this.sources = { SSL_read: null, SSL_write: null };
   }
   missing() {
     return PLAINTEXT_FUNCTIONS.some((fn) => this.api[API_FIELD[fn]] === null);
@@ -36178,37 +35926,16 @@ function plaintextRowWillHandle(mod, fn, overrides = {}) {
 
 // agent/tls/libs/cronet.ts
 var Cronet = class _Cronet {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  is_base_hook;
-  SSL_CTX_set_keylog_callback;
-  keylog_callback;
-  can_we_install_keylog_callback = false;
-  // Symbol-resolved plaintext surface (BoringSSL exports). Set in the
-  // constructor when the module exports the read/write/fd/session symbols.
-  SSL_get_fd;
-  SSL_get_session;
-  SSL_SESSION_get_id;
-  do_read_write_hooks = false;
-  // Resolved {SSL_get_session, SSL_SESSION_get_id} passed to the shared
-  // openSslSessionIdDecoder. Populated in the constructor when symbols resolve.
-  sessionFns = {};
-  // Pattern-resolved SSL_get_fd for stripped builds (see resolveSslGetFdPattern).
-  patternSslGetFd = null;
-  // Platform-specific Schema-B family key used as the secondary lookup for a
-  // user --patterns file (primary lookup is always this.module_name). linux/android
-  // key under "libcronet.so"; ios/macos under "Cronet"; windows under "libcronet.dll".
-  // Set once in the constructor.
-  cronetFallbackKey = "libcronet.so";
   constructor(moduleName, socket_library6, is_base_hook, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
+    this.can_we_install_keylog_callback = false;
+    this.do_read_write_hooks = false;
+    this.sessionFns = {};
+    this.patternSslGetFd = null;
+    this.cronetFallbackKey = "libcronet.so";
     this.module_name = moduleName;
     this.is_base_hook = is_base_hook;
     if (isWindows())
@@ -36350,19 +36077,6 @@ var Cronet = class _Cronet {
       }
     }
   }
-  // Cronet plaintext capture. Two code paths:
-  //   1. Symbol-bearing Cronet forks (e.g. libwarp_mobile.so) export
-  //      SSL_read/SSL_write/SSL_get_fd/SSL_get_session/SSL_SESSION_get_id.
-  //      We attach at those symbol addresses and resolve the fd via the
-  //      symbol-resolved SSL_get_fd decoder — this is the legacy Cronet
-  //      implementation, ported verbatim into the modern path.
-  //   2. Stripped/static Cronet (libcronet.so, libmonochrome) inlines
-  //      BoringSSL and exports nothing. The fd accessor then has to come from
-  //      a byte-pattern — see resolveSslGetFdPattern() (the SSL_get_fd hook
-  //      point). Until both the SSL_get_fd pattern and pattern-resolved
-  //      SSL_read/SSL_write addresses are wired, this path emits a single
-  //      precise notice instead of an empty/garbage PCAP.
-  static plaintextNoticeShown = /* @__PURE__ */ new Set();
   // Emit a single notice per (module, action, reason) explaining why stripped-Cronet
   // plaintext is unavailable: "missing" = no symbols and no byte-pattern at all;
   // "pending" = a byte-pattern exists but the SSL_get_fd hook point isn't wired yet.
@@ -36484,6 +36198,7 @@ var Cronet = class _Cronet {
   install_key_extraction_pattern_hook() {
   }
 };
+Cronet.plaintextNoticeShown = /* @__PURE__ */ new Set();
 
 // agent/tls/shared/cronet_modern.ts
 function cronetExecuteModern(moduleName, socketLibrary, isBaseHook, enableDefaultFd) {
@@ -36504,15 +36219,11 @@ function cronet_execute_modern(moduleName, is_base_hook) {
 init_node_globals();
 init_shared_structures();
 var OpenSSL_BoringSSL_Android = class extends OpenSSL_BoringSSL {
-  moduleName;
-  socket_library;
-  // Records every SSL_CTX we point at our script-owned keylog callback so
-  // releaseAgentHooks can undo it (see shared/keylog_callback_tracker.ts).
-  keylogCallbackTracker = null;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
+    this.keylogCallbackTracker = null;
   }
   install_tls_keys_callback_hook() {
     const setKeylogAddr = this.addresses[this.module_name]?.["SSL_CTX_set_keylog_callback"];
@@ -36677,23 +36388,11 @@ init_node_globals();
 init_node_globals();
 init_shared_structures();
 var GnuTLS = class _GnuTLS {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  /** gnutls_record_send records buffered by a would-block call (see install_plaintext_write_hook). */
-  static pendingSends = new BufferedSendTracker();
-  static gnutls_transport_get_int;
-  static gnutls_session_get_id;
-  static gnutls_session_get_random;
-  static gnutls_session_set_keylog_function;
   constructor(moduleName, socket_library6, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
     if (typeof passed_library_method_mapping !== "undefined") {
       this.library_method_mapping = passed_library_method_mapping;
     } else {
@@ -36719,30 +36418,6 @@ var GnuTLS = class _GnuTLS {
     _GnuTLS.gnutls_session_set_keylog_function = new NativeFunction(this.addresses[this.moduleName]["gnutls_session_set_keylog_function"], "void", ["pointer", "pointer"]);
     _GnuTLS.gnutls_session_get_random = new NativeFunction(this.addresses[this.moduleName]["gnutls_session_get_random"], "pointer", ["pointer", "pointer", "pointer"]);
   }
-  //NativeCallback
-  static keylog_callback = new NativeCallback(function(session, label, secret) {
-    var secret_len = secret.add(Process.pointerSize).readUInt();
-    var secret_str = "";
-    var p = secret.readPointer();
-    for (var i = 0; i < secret_len; i++) {
-      secret_str += ("0" + p.add(i).readU8().toString(16).toUpperCase()).substr(-2);
-    }
-    var server_random_ptr = Memory.alloc(Process.pointerSize + 4);
-    var client_random_ptr = Memory.alloc(Process.pointerSize + 4);
-    if (typeof this !== "undefined") {
-      _GnuTLS.gnutls_session_get_random(session, client_random_ptr, server_random_ptr);
-    } else {
-      devlog_error("[-] Error while installing keylog callback");
-    }
-    var client_random_str = "";
-    var client_random_len = 32;
-    p = client_random_ptr.readPointer();
-    for (i = 0; i < client_random_len; i++) {
-      client_random_str += ("0" + p.add(i).readU8().toString(16).toUpperCase()).substr(-2);
-    }
-    sendKeylog(label.readCString() + " " + client_random_str + " " + secret_str);
-    return 0;
-  }, "int", ["pointer", "pointer", "pointer"]);
   /**
      * Get the session_id of SSL object and return it as a hex string.
      * @param {!NativePointer} ssl A pointer to an SSL object.
@@ -36819,11 +36494,33 @@ var GnuTLS = class _GnuTLS {
       return;
   }
 };
+GnuTLS.pendingSends = new BufferedSendTracker();
+GnuTLS.keylog_callback = new NativeCallback(function(session, label, secret) {
+  var secret_len = secret.add(Process.pointerSize).readUInt();
+  var secret_str = "";
+  var p = secret.readPointer();
+  for (var i = 0; i < secret_len; i++) {
+    secret_str += ("0" + p.add(i).readU8().toString(16).toUpperCase()).substr(-2);
+  }
+  var server_random_ptr = Memory.alloc(Process.pointerSize + 4);
+  var client_random_ptr = Memory.alloc(Process.pointerSize + 4);
+  if (typeof this !== "undefined") {
+    GnuTLS.gnutls_session_get_random(session, client_random_ptr, server_random_ptr);
+  } else {
+    devlog_error("[-] Error while installing keylog callback");
+  }
+  var client_random_str = "";
+  var client_random_len = 32;
+  p = client_random_ptr.readPointer();
+  for (i = 0; i < client_random_len; i++) {
+    client_random_str += ("0" + p.add(i).readU8().toString(16).toUpperCase()).substr(-2);
+  }
+  sendKeylog(label.readCString() + " " + client_random_str + " " + secret_str);
+  return 0;
+}, "int", ["pointer", "pointer", "pointer"]);
 
 // agent/legacy/tls/platforms/android/gnutls_android.ts
 var GnuTLS_Android = class extends GnuTLS {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6);
     this.moduleName = moduleName;
@@ -36857,22 +36554,11 @@ init_node_globals();
 init_node_globals();
 init_shared_structures();
 var WolfSSL = class _WolfSSL {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  static wolfSSL_get_server_random;
-  static wolfSSL_get_client_random;
-  static wolfSSL_get_fd;
-  static wolfSSL_get_session;
-  static wolfSSL_SESSION_get_master_key;
   constructor(moduleName, socket_library6, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
     if (typeof passed_library_method_mapping !== "undefined") {
       this.library_method_mapping = passed_library_method_mapping;
     } else {
@@ -36969,8 +36655,6 @@ var WolfSSL = class _WolfSSL {
 // agent/legacy/tls/platforms/android/wolfssl_android.ts
 init_shared_structures();
 var WolfSSL_Android = class extends WolfSSL {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6);
     this.moduleName = moduleName;
@@ -37063,8 +36747,6 @@ function installLegacyNssKeyExtraction(moduleName, fnAddrs) {
 
 // agent/legacy/tls/platforms/android/nss_android.ts
 var NSS_Android = class extends NSS {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     var library_method_mapping = {};
     devlog("Hooking module " + moduleName);
@@ -37100,17 +36782,11 @@ init_node_globals();
 init_node_globals();
 init_shared_structures();
 var mbed_TLS = class _mbed_TLS {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
   constructor(moduleName, socket_library6, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
     if (typeof passed_library_method_mapping !== "undefined") {
       this.library_method_mapping = passed_library_method_mapping;
     } else {
@@ -37216,8 +36892,6 @@ var mbed_TLS = class _mbed_TLS {
 
 // agent/legacy/tls/platforms/android/mbedTLS_android.ts
 var mbed_TLS_Android = class extends mbed_TLS {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6);
     this.moduleName = moduleName;
@@ -37248,26 +36922,14 @@ init_node_globals();
 init_node_globals();
 init_shared_structures();
 var Cronet2 = class {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  is_base_hook;
-  SSL_CTX_set_keylog_callback;
-  keylog_callback;
-  can_we_install_keylog_callback = false;
-  SSL_get_fd;
-  SSL_get_session;
-  SSL_SESSION_get_id;
-  do_read_write_hooks = false;
-  clientRandomCache = new LruMap(CLIENT_RANDOM_CACHE_MAX);
   constructor(moduleName, socket_library6, is_base_hook, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
+    this.can_we_install_keylog_callback = false;
+    this.do_read_write_hooks = false;
+    this.clientRandomCache = new LruMap(CLIENT_RANDOM_CACHE_MAX);
     this.module_name = moduleName;
     this.is_base_hook = is_base_hook;
     if (typeof passed_library_method_mapping !== "undefined") {
@@ -37535,30 +37197,17 @@ function get_CPU_specific_pattern2(default_pattern) {
 }
 var LARGE_MODULE_SCAN_BYTES = 4 * 1024 * 1024;
 var PatternBasedHooking2 = class {
-  found_ssl_log_secret;
-  no_hooking_success;
-  // True once every scan cascade started on this instance has terminated
-  // (matched or exhausted every pattern variant). Read by
-  // agent/shared/boringssl_pattern_hook.ts:pollPatternOutcome so a settled
-  // miss is reported at the grace window instead of the 120 s hard bound.
-  // Mirrors agent/tls/shared/pattern_based_hooking.ts, but backed by a
-  // counter: one legacy instance can run several cascades at once (the
-  // onError readable-parts rescan beside the outer cascade, both actions of
-  // hook_tls_keylog_callback, the per-JSON-module loop).
-  cascadeCompleted = false;
-  activeCascades = 0;
-  // Entry address of the hooked match, so callers can cache it.
-  matchedAddress = null;
-  module;
-  patterns = {};
-  rescannedRanges = /* @__PURE__ */ new Set();
-  // Set to keep track of memory ranges that have been rescanned
   recordMatch(address) {
     this.found_ssl_log_secret = true;
     this.no_hooking_success = false;
     this.matchedAddress = address;
   }
   constructor(module) {
+    this.cascadeCompleted = false;
+    this.activeCascades = 0;
+    this.matchedAddress = null;
+    this.patterns = {};
+    this.rescannedRanges = /* @__PURE__ */ new Set();
     this.found_ssl_log_secret = false;
     this.module = module;
     if (this.module === null) {
@@ -38197,9 +37846,6 @@ var LIBSIGNAL_PATTERNS = {
   }
 };
 var Cronet_Android = class extends Cronet2 {
-  moduleName;
-  socket_library;
-  default_pattern;
   constructor(moduleName, socket_library6, is_base_hook, patterns2) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
@@ -38430,25 +38076,11 @@ init_node_globals();
 init_node_globals();
 init_shared_structures();
 var S2nTLS = class _S2nTLS {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  static s2n_get_read_fd;
-  static s2n_get_write_fd;
-  static s2n_set_key_log_cb;
-  //this function logs the given keylog line
-  static keylog_callback = new NativeCallback(function(ctxPtr, conn, logline, len) {
-    devlog("invoking keylog_callback from s2ntls");
-    sendKeylog(logline.readCString(len.toInt32()));
-    return 1;
-  }, "int", ["pointer", "pointer", "pointer", "pointer"]);
   constructor(moduleName, socket_library6, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
     if (typeof passed_library_method_mapping !== "undefined") {
       this.library_method_mapping = passed_library_method_mapping;
     } else {
@@ -38537,12 +38169,15 @@ var S2nTLS = class _S2nTLS {
     });
   }
 };
+S2nTLS.keylog_callback = new NativeCallback(function(ctxPtr, conn, logline, len) {
+  devlog("invoking keylog_callback from s2ntls");
+  sendKeylog(logline.readCString(len.toInt32()));
+  return 1;
+}, "int", ["pointer", "pointer", "pointer", "pointer"]);
 
 // agent/legacy/tls/platforms/android/s2ntls_android.ts
 init_shared_structures();
 var S2nTLS_Android = class extends S2nTLS {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6);
     this.moduleName = moduleName;
@@ -38766,18 +38401,11 @@ init_node_globals();
 init_node_globals();
 init_shared_structures();
 var Flutter = class {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  is_base_hook;
   constructor(moduleName, socket_library6, is_base_hook, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
     this.module_name = moduleName;
     this.is_base_hook = is_base_hook;
     if (typeof passed_library_method_mapping !== "undefined") {
@@ -38866,9 +38494,6 @@ var Flutter = class {
 
 // agent/legacy/tls/platforms/android/flutter_android.ts
 var Flutter_Android = class extends Flutter {
-  moduleName;
-  socket_library;
-  default_pattern;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
@@ -38975,18 +38600,11 @@ init_node_globals();
 init_node_globals();
 init_shared_structures();
 var Mono_BTLS = class {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  is_base_hook;
   constructor(moduleName, socket_library6, is_base_hook, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
     this.module_name = moduleName;
     this.is_base_hook = is_base_hook;
     if (typeof passed_library_method_mapping !== "undefined") {
@@ -39070,9 +38688,6 @@ var Mono_BTLS = class {
 
 // agent/legacy/tls/platforms/android/mono_btls_android.ts
 var Mono_BTLS_Android = class extends Mono_BTLS {
-  moduleName;
-  socket_library;
-  default_pattern;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
@@ -39400,37 +39015,31 @@ init_node_globals();
 init_node_globals();
 init_shared_structures();
 var RusTLS = class _RusTLS {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  is_base_hook;
-  static rustls_client_config_builder_new;
-  static rustls_client_config_builder_new_custom;
-  static rustls_client_config_set_key_log;
-  // Callbackfuntion for logging keying material
-  static keyLogCB = new NativeCallback(function(label, client_random, client_random_len, secret, secret_size) {
-    devlog("invoking keyLogCB from rustls");
-    var labelStr;
-    if (label[1].toNumber() == 0) {
-      labelStr = "CLIENT_RANDOM ";
-    } else {
-      labelStr = label[0].readUtf8String(label[1].toNumber());
-    }
-    var clientRandomStr = client_random.readByteArray(client_random_len.toNumber());
-    var secretStr = secret.readByteArray(secret_size.toNumber());
-    var clientRandomHex = toHexString(clientRandomStr);
-    var secretHex = toHexString(secretStr);
-    sendKeylog(`${labelStr} ${clientRandomHex} ${secretHex}`);
-    return 1;
-  }, "void", [["pointer", "size_t"], "pointer", "size_t", "pointer", "size_t"]);
   constructor(moduleName, socket_library6, is_base_hook, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
+    this.enumMapping = {
+      0: "RESUMPTION_PSK_BINDER_KEY",
+      // ResumptionPskBinderKey
+      1: "CLIENT_EARLY_TRAFFIC_SECRET",
+      // ClientEarlyTrafficSecret
+      2: "CLIENT_HANDSHAKE_TRAFFIC_SECRET",
+      // ClientHandshakeTrafficSecret
+      3: "SERVER_HANDSHAKE_TRAFFIC_SECRET",
+      // ServerHandshakeTrafficSecret
+      4: "CLIENT_TRAFFIC_SECRET_0",
+      // ClientApplicationTrafficSecret
+      5: "SERVER_TRAFFIC_SECRET_0",
+      // ServerApplicationTrafficSecret
+      6: "EXPORTER_SECRET",
+      // ExporterMasterSecret
+      7: "RESUMPTION_MASTER_SECRET",
+      // ResumptionMasterSecret
+      8: "DERIVED"
+      // Derived
+    };
     this.module_name = moduleName;
     this.is_base_hook = is_base_hook;
     if (typeof passed_library_method_mapping !== "undefined") {
@@ -39458,30 +39067,6 @@ var RusTLS = class _RusTLS {
     this.module_name = moduleName;
     resolveOffsets(this.addresses, this.moduleName, socket_library6, "rustls");
   }
-  /*
-  In Rustls the labels are mapped as enums
-  cf. https://github.com/rustls/rustls/blob/5860d10317528e4f162db6e26c74f81575c51403/rustls/src/tls13/key_schedule.rs#L31
-  */
-  enumMapping = {
-    0: "RESUMPTION_PSK_BINDER_KEY",
-    // ResumptionPskBinderKey
-    1: "CLIENT_EARLY_TRAFFIC_SECRET",
-    // ClientEarlyTrafficSecret
-    2: "CLIENT_HANDSHAKE_TRAFFIC_SECRET",
-    // ClientHandshakeTrafficSecret
-    3: "SERVER_HANDSHAKE_TRAFFIC_SECRET",
-    // ServerHandshakeTrafficSecret
-    4: "CLIENT_TRAFFIC_SECRET_0",
-    // ClientApplicationTrafficSecret
-    5: "SERVER_TRAFFIC_SECRET_0",
-    // ServerApplicationTrafficSecret
-    6: "EXPORTER_SECRET",
-    // ExporterMasterSecret
-    7: "RESUMPTION_MASTER_SECRET",
-    // ResumptionMasterSecret
-    8: "DERIVED"
-    // Derived
-  };
   getEnumString(enumValue) {
     return this.enumMapping[enumValue] || null;
   }
@@ -39640,6 +39225,21 @@ var RusTLS = class _RusTLS {
     return true;
   }
 };
+RusTLS.keyLogCB = new NativeCallback(function(label, client_random, client_random_len, secret, secret_size) {
+  devlog("invoking keyLogCB from rustls");
+  var labelStr;
+  if (label[1].toNumber() == 0) {
+    labelStr = "CLIENT_RANDOM ";
+  } else {
+    labelStr = label[0].readUtf8String(label[1].toNumber());
+  }
+  var clientRandomStr = client_random.readByteArray(client_random_len.toNumber());
+  var secretStr = secret.readByteArray(secret_size.toNumber());
+  var clientRandomHex = toHexString(clientRandomStr);
+  var secretHex = toHexString(secretStr);
+  sendKeylog(`${labelStr} ${clientRandomHex} ${secretHex}`);
+  return 1;
+}, "void", [["pointer", "size_t"], "pointer", "size_t", "pointer", "size_t"]);
 function isLegacyRustlsOk(status) {
   return status === 7e3 || status === 0;
 }
@@ -39959,11 +39559,6 @@ function installRustlsStaticPatternHooks(module, patterns2 = RUSTLS_STATIC_PATTE
 
 // agent/legacy/tls/platforms/android/rustls_android.ts
 var Rustls_Android = class extends RusTLS {
-  moduleName;
-  socket_library;
-  default_pattern_tls13;
-  default_pattern_ex_tls13;
-  default_pattern_tls12;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
@@ -40183,8 +39778,6 @@ function rustls_execute(moduleName, is_base_hook) {
 
 // agent/legacy/tls/platforms/android/pattern_android.ts
 var Pattern_Android = class extends Cronet2 {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
@@ -40444,37 +40037,31 @@ function createRustlsDefinition() {
 init_node_globals();
 init_shared_structures();
 var RusTLS2 = class {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  is_base_hook;
-  static rustls_client_config_builder_new;
-  static rustls_client_config_builder_new_custom;
-  static rustls_client_config_set_key_log;
-  // Callbackfuntion for logging keying material
-  static keyLogCB = new NativeCallback(function(label, client_random, client_random_len, secret, secret_size) {
-    devlog("invoking keyLogCB from rustls");
-    var labelStr;
-    if (label[1].toNumber() == 0) {
-      labelStr = "CLIENT_RANDOM ";
-    } else {
-      labelStr = label[0].readUtf8String(label[1].toNumber());
-    }
-    var clientRandomStr = client_random.readByteArray(client_random_len.toNumber());
-    var secretStr = secret.readByteArray(secret_size.toNumber());
-    var clientRandomHex = toHexString(clientRandomStr);
-    var secretHex = toHexString(secretStr);
-    sendKeylog(`${labelStr} ${clientRandomHex} ${secretHex}`);
-    return 1;
-  }, "void", [["pointer", "size_t"], "pointer", "size_t", "pointer", "size_t"]);
   constructor(moduleName, socket_library6, is_base_hook, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
+    this.enumMapping = {
+      0: "RESUMPTION_PSK_BINDER_KEY",
+      // ResumptionPskBinderKey
+      1: "CLIENT_EARLY_TRAFFIC_SECRET",
+      // ClientEarlyTrafficSecret
+      2: "CLIENT_HANDSHAKE_TRAFFIC_SECRET",
+      // ClientHandshakeTrafficSecret
+      3: "SERVER_HANDSHAKE_TRAFFIC_SECRET",
+      // ServerHandshakeTrafficSecret
+      4: "CLIENT_TRAFFIC_SECRET_0",
+      // ClientApplicationTrafficSecret
+      5: "SERVER_TRAFFIC_SECRET_0",
+      // ServerApplicationTrafficSecret
+      6: "EXPORTER_SECRET",
+      // ExporterMasterSecret
+      7: "RESUMPTION_MASTER_SECRET",
+      // ResumptionMasterSecret
+      8: "DERIVED"
+      // Derived
+    };
     this.module_name = moduleName;
     this.is_base_hook = is_base_hook;
     if (typeof passed_library_method_mapping !== "undefined") {
@@ -40502,30 +40089,6 @@ var RusTLS2 = class {
     this.module_name = moduleName;
     resolveOffsets(this.addresses, this.moduleName, socket_library6, "rustls");
   }
-  /*
-  In Rustls the labels are mapped as enums
-  cf. https://github.com/rustls/rustls/blob/5860d10317528e4f162db6e26c74f81575c51403/rustls/src/tls13/key_schedule.rs#L31
-  */
-  enumMapping = {
-    0: "RESUMPTION_PSK_BINDER_KEY",
-    // ResumptionPskBinderKey
-    1: "CLIENT_EARLY_TRAFFIC_SECRET",
-    // ClientEarlyTrafficSecret
-    2: "CLIENT_HANDSHAKE_TRAFFIC_SECRET",
-    // ClientHandshakeTrafficSecret
-    3: "SERVER_HANDSHAKE_TRAFFIC_SECRET",
-    // ServerHandshakeTrafficSecret
-    4: "CLIENT_TRAFFIC_SECRET_0",
-    // ClientApplicationTrafficSecret
-    5: "SERVER_TRAFFIC_SECRET_0",
-    // ServerApplicationTrafficSecret
-    6: "EXPORTER_SECRET",
-    // ExporterMasterSecret
-    7: "RESUMPTION_MASTER_SECRET",
-    // ResumptionMasterSecret
-    8: "DERIVED"
-    // Derived
-  };
   getEnumString(enumValue) {
     return this.enumMapping[enumValue] || null;
   }
@@ -40681,6 +40244,21 @@ var RusTLS2 = class {
     this.install_key_extraction_hook();
   }
 };
+RusTLS2.keyLogCB = new NativeCallback(function(label, client_random, client_random_len, secret, secret_size) {
+  devlog("invoking keyLogCB from rustls");
+  var labelStr;
+  if (label[1].toNumber() == 0) {
+    labelStr = "CLIENT_RANDOM ";
+  } else {
+    labelStr = label[0].readUtf8String(label[1].toNumber());
+  }
+  var clientRandomStr = client_random.readByteArray(client_random_len.toNumber());
+  var secretStr = secret.readByteArray(secret_size.toNumber());
+  var clientRandomHex = toHexString(clientRandomStr);
+  var secretHex = toHexString(secretStr);
+  sendKeylog(`${labelStr} ${clientRandomHex} ${secretHex}`);
+  return 1;
+}, "void", [["pointer", "size_t"], "pointer", "size_t", "pointer", "size_t"]);
 function rustls_execute_class_based(rustls, moduleName, isBaseHook, symbolized) {
   if (symbolized) {
     devlog("Trying to hook RusTLS using symbols...");
@@ -41306,9 +40884,6 @@ var symbol_writeKeyLog = "crypto/tls.(*Config).writeKeyLog";
 var symbol_tlsRead = "crypto/tls.(*Conn).Read";
 var symbol_tlsWrite = "crypto/tls.(*Conn).Write";
 var GoTlsLogger = class {
-  found_writeKeyLog;
-  module;
-  no_hooking_success;
   constructor(module, found_writeKeyLog, no_hooking_success) {
     this.found_writeKeyLog = found_writeKeyLog;
     this.module = module;
@@ -41316,20 +40891,15 @@ var GoTlsLogger = class {
   }
 };
 var GoTLS = class {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  module_name;
-  library_method_mapping = {};
-  addresses = {};
-  is_base_hook;
-  go_version = null;
-  hooked_functions = /* @__PURE__ */ new Set();
-  runtime_parser;
   constructor(moduleName, socket_library6, is_base_hook, passed_library_method_mapping) {
+    var _a, _b;
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
+    this.addresses = {};
+    this.go_version = null;
+    this.hooked_functions = /* @__PURE__ */ new Set();
     this.module_name = moduleName;
     this.is_base_hook = is_base_hook;
     if (typeof passed_library_method_mapping !== "undefined") {
@@ -41337,7 +40907,7 @@ var GoTLS = class {
     } else {
       this.library_method_mapping[`*${socket_library6}*`] = ["getpeername", "getsockname", "ntohs", "ntohl"];
     }
-    this.library_method_mapping[`*${moduleName}*`] ??= [];
+    (_a = this.library_method_mapping)[_b = `*${moduleName}*`] ?? (_a[_b] = []);
     let found_writeKeyLog = false;
     if (isSymbolAvailable(moduleName, symbol_writeKeyLog)) {
       this.library_method_mapping[`*${moduleName}*`].push(symbol_writeKeyLog);
@@ -41659,9 +41229,6 @@ var symbol_writeKeyLog2 = "crypto/tls.(*Config).writeKeyLog";
 var symbol_tlsRead2 = "crypto/tls.(*Conn).Read";
 var symbol_tlsWrite2 = "crypto/tls.(*Conn).Write";
 var GoTlsLogger2 = class {
-  found_writeKeyLog;
-  module;
-  no_hooking_success;
   constructor(module, found_writeKeyLog, no_hooking_success) {
     this.found_writeKeyLog = found_writeKeyLog;
     this.module = module;
@@ -41669,20 +41236,15 @@ var GoTlsLogger2 = class {
   }
 };
 var GoTLS2 = class {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  module_name;
-  library_method_mapping = {};
-  addresses = {};
-  is_base_hook;
-  go_version = null;
-  hooked_functions = /* @__PURE__ */ new Set();
-  runtime_parser;
   constructor(moduleName, socket_library6, is_base_hook, passed_library_method_mapping) {
+    var _a, _b;
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
+    this.addresses = {};
+    this.go_version = null;
+    this.hooked_functions = /* @__PURE__ */ new Set();
     this.module_name = moduleName;
     this.is_base_hook = is_base_hook;
     if (typeof passed_library_method_mapping !== "undefined") {
@@ -41690,7 +41252,7 @@ var GoTLS2 = class {
     } else {
       this.library_method_mapping[`*${socket_library6}*`] = ["getpeername", "getsockname", "ntohs", "ntohl"];
     }
-    this.library_method_mapping[`*${moduleName}*`] ??= [];
+    (_a = this.library_method_mapping)[_b = `*${moduleName}*`] ?? (_a[_b] = []);
     let found_writeKeyLog = false;
     if (isSymbolAvailable(moduleName, symbol_writeKeyLog2)) {
       this.library_method_mapping[`*${moduleName}*`].push(symbol_writeKeyLog2);
@@ -41929,7 +41491,6 @@ function legacyGoPlaintext(moduleName) {
   }
 }
 var GoTLS_Native = class extends GoTLS2 {
-  archPatterns;
   constructor(moduleName, socket_library6, is_base_hook, archPatterns = GO_WRITE_KEYLOG_PATTERNS) {
     super(moduleName, socket_library6, is_base_hook);
     this.archPatterns = archPatterns;
@@ -41987,9 +41548,6 @@ function gotls_execute_native(moduleName, socketLibrary, isBaseHook, archPattern
 
 // agent/legacy/tls/platforms/android/gotls_android.ts
 var GoTLS_Android = class extends GoTLS2 {
-  moduleName;
-  socket_library;
-  default_pattern;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
@@ -42093,9 +41651,6 @@ init_node_globals();
 // agent/legacy/tls/platforms/android/metartc.ts
 init_node_globals();
 var MetaRTC_Android = class extends Flutter {
-  moduleName;
-  socket_library;
-  default_pattern;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
@@ -43128,9 +42683,9 @@ function readKeylogLine(linePtr) {
 
 // agent/tls/libs/openssl_boringssl.ts
 var ModifyReceiver2 = class {
-  readModification = null;
-  writeModification = null;
   constructor() {
+    this.readModification = null;
+    this.writeModification = null;
     this.listenForReadMod();
     this.listenForWriteMod();
   }
@@ -43167,28 +42722,13 @@ function usesBioGetFd(moduleName) {
   return moduleName.split("/").pop() === "libboringssl.dylib";
 }
 var OpenSSL_BoringSSL2 = class _OpenSSL_BoringSSL {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  SSL_SESSION_get_id;
-  SSL_CTX_set_keylog_callback;
-  keylog_callback;
-  SSL_get_fd;
-  SSL_get_session;
-  fdLess = false;
-  static modReceiver;
-  do_read_write_hooks = true;
-  // we want to hook read and write by default
-  is_base_hook;
-  is_openssl;
   constructor(moduleName, socket_library6, is_base_hook, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
+    this.fdLess = false;
+    this.do_read_write_hooks = true;
     this.module_name = moduleName;
     if (!_OpenSSL_BoringSSL.modReceiver) {
       _OpenSSL_BoringSSL.modReceiver = new ModifyReceiver2();
@@ -43291,7 +42831,6 @@ var OpenSSL_BoringSSL2 = class _OpenSSL_BoringSSL {
     this.do_read_write_hooks = true;
     return true;
   }
-  _plaintextHooks;
   /** The plaintext SSL_read/SSL_write(_ex) hooks, with SSL-scoped fd attribution (shared/ssl_plaintext_hooks.ts). */
   get plaintextHooks() {
     if (!this._plaintextHooks) {
@@ -43614,8 +43153,6 @@ function installKeylogCallbackViaCtxWrite(setInfoCallbackAddress, keylogCallback
 
 // agent/legacy/tls/platforms/macos/openssl_boringssl_macos.ts
 var OpenSSL_BoringSSL_MacOS = class extends OpenSSL_BoringSSL2 {
-  moduleName;
-  socket_library;
   install_tls_keys_callback_hook() {
     if (ObjC.available) {
       const setInfoCallback = this.addresses[this.module_name]["SSL_CTX_set_info_callback"];
@@ -43640,8 +43177,6 @@ var OpenSSL_BoringSSL_MacOS = class extends OpenSSL_BoringSSL2 {
   }
 };
 var OpenSSL_From_Python_MacOS = class extends OpenSSL_BoringSSL2 {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     var library_method_mapping = {};
     library_method_mapping[`*${moduleName}*`] = [
@@ -43782,9 +43317,6 @@ function libressl_execute_modern2(moduleName, is_base_hook) {
 // agent/legacy/tls/platforms/macos/cronet_macos.ts
 init_node_globals();
 var Cronet_MacOS = class extends Cronet {
-  moduleName;
-  socket_library;
-  default_pattern;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
@@ -43863,8 +43395,6 @@ function cronet_execute2(moduleName, is_base_hook) {
 // agent/legacy/tls/platforms/macos/nss_macos.ts
 init_node_globals();
 var NSS_MacOS = class extends NSS {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     var library_method_mapping = {};
     devlog("Hooking module " + moduleName);
@@ -43908,23 +43438,11 @@ init_node_globals();
 init_node_globals();
 init_shared_structures();
 var GnuTLS2 = class _GnuTLS {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  /** gnutls_record_send records buffered by a would-block call (see install_plaintext_write_hook). */
-  static pendingSends = new BufferedSendTracker();
-  static gnutls_transport_get_int;
-  static gnutls_session_get_id;
-  static gnutls_session_get_random;
-  static gnutls_session_set_keylog_function;
   constructor(moduleName, socket_library6, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
     if (typeof passed_library_method_mapping !== "undefined") {
       this.library_method_mapping = passed_library_method_mapping;
     } else {
@@ -43950,47 +43468,6 @@ var GnuTLS2 = class _GnuTLS {
     _GnuTLS.gnutls_session_set_keylog_function = new NativeFunction(this.addresses[this.moduleName]["gnutls_session_set_keylog_function"], "void", ["pointer", "pointer"]);
     _GnuTLS.gnutls_session_get_random = new NativeFunction(this.addresses[this.moduleName]["gnutls_session_get_random"], "pointer", ["pointer", "pointer", "pointer"]);
   }
-  // Dynamic pattern-discovery bookkeeping. First time our keylog_callback
-  // fires, an Interceptor.attach on the callback's own address (see
-  // attachDynamicDiscovery below) uses the caller's returnAddress to locate
-  // `_gnutls_call_keylog_func` — no hardcoded byte pattern per gnutls build.
-  //
-  // The address is logged and emitted as a `--patterns` JSON override for
-  // reuse (persist across runs, share between machines running the same
-  // libgnutls). We deliberately do NOT install a second Interceptor at the
-  // discovered address: gnutls always dispatches through our injected
-  // callback for every session it created via gnutls_init, so a direct
-  // hook there would double-emit every key. The pattern remains valuable
-  // for `wine_keylog_pattern_hook.ts` (offline reuse / attach-after-init
-  // scenarios that skipped the gnutls_init hook).
-  static _gnutls_call_keylog_func_addr = null;
-  static _pattern_hook_installed = false;
-  static _discovery_listener = null;
-  // Scratch buffers reused across every keylog_callback firing. Allocated
-  // once at class load (gnutls_session_get_random writes an in/out
-  // gnutls_datum_t: { pointer, uint }). Keeping them static avoids two
-  // Memory.alloc calls per emitted TLS secret.
-  static _cr_datum = Memory.alloc(Process.pointerSize + 4);
-  static _sr_datum = Memory.alloc(Process.pointerSize + 4);
-  // NativeCallback for gnutls_session_set_keylog_function.
-  // Receives (session, label, gnutls_datum_t* secret) — gnutls_datum_t is
-  // { pointer data, uint size }. NativeCallbacks don't get a usable
-  // this.context; attachDynamicDiscovery() wraps this address in an
-  // Interceptor to get real InvocationContext for backtrace.
-  static keylog_callback = new NativeCallback(function(session, label, secret) {
-    const secret_len = secret.add(Process.pointerSize).readUInt();
-    const secretBytes = secret.readPointer().readByteArray(secret_len);
-    const secret_str = secretBytes ? toHexString(secretBytes).toUpperCase() : "";
-    try {
-      _GnuTLS.gnutls_session_get_random(session, _GnuTLS._cr_datum, _GnuTLS._sr_datum);
-    } catch (e) {
-      devlog_error(`[gnutls] session_get_random failed: ${e}`);
-    }
-    const crBytes = _GnuTLS._cr_datum.readPointer().readByteArray(32);
-    const client_random_str = crBytes ? toHexString(crBytes).toUpperCase() : "";
-    sendKeylog(label.readCString() + " " + client_random_str + " " + secret_str);
-    return 0;
-  }, "int", ["pointer", "pointer", "pointer"]);
   /**
    * Walk backward from a return address INSIDE `_gnutls_call_keylog_func`
    * to that function's entry, using architecture-specific prologue
@@ -44251,11 +43728,29 @@ var GnuTLS2 = class _GnuTLS {
   install_tls_keys_callback_hook() {
   }
 };
+GnuTLS2.pendingSends = new BufferedSendTracker();
+GnuTLS2._gnutls_call_keylog_func_addr = null;
+GnuTLS2._pattern_hook_installed = false;
+GnuTLS2._discovery_listener = null;
+GnuTLS2._cr_datum = Memory.alloc(Process.pointerSize + 4);
+GnuTLS2._sr_datum = Memory.alloc(Process.pointerSize + 4);
+GnuTLS2.keylog_callback = new NativeCallback(function(session, label, secret) {
+  const secret_len = secret.add(Process.pointerSize).readUInt();
+  const secretBytes = secret.readPointer().readByteArray(secret_len);
+  const secret_str = secretBytes ? toHexString(secretBytes).toUpperCase() : "";
+  try {
+    GnuTLS2.gnutls_session_get_random(session, GnuTLS2._cr_datum, GnuTLS2._sr_datum);
+  } catch (e) {
+    devlog_error(`[gnutls] session_get_random failed: ${e}`);
+  }
+  const crBytes = GnuTLS2._cr_datum.readPointer().readByteArray(32);
+  const client_random_str = crBytes ? toHexString(crBytes).toUpperCase() : "";
+  sendKeylog(label.readCString() + " " + client_random_str + " " + secret_str);
+  return 0;
+}, "int", ["pointer", "pointer", "pointer"]);
 
 // agent/legacy/tls/platforms/linux/gnutls_linux.ts
 var GnuTLS_Linux = class extends GnuTLS2 {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6);
     this.moduleName = moduleName;
@@ -45617,33 +45112,16 @@ var NON_QUIC_UDP_PORTS = /* @__PURE__ */ new Set([
   // SSDP
 ]);
 var QuicConnectionTracker = class _QuicConnectionTracker {
-  _connections = /* @__PURE__ */ new Map();
-  // Maps a QuicSpdyStream*/visitor pointer to its owning connection pointer,
-  // so the per-stream read/write hooks can find the registered connection.
-  _streamToConn = /* @__PURE__ */ new Map();
-  // Most-recently observed real UDP peer (from the libc socket layer). QUIC
-  // does not expose its fd to the C++ stream objects, so we cannot correlate
-  // a specific connection to its socket without version-fragile struct walks.
-  // Folding the real server address into every synthetic flow is a deliberate
-  // best-effort: the per-connection synthetic local port still keeps each
-  // connection in its own Wireshark conversation.
-  _observedPeer = null;
-  // Delivers peers a native observer queued since the last read (see setObservedPeerFeed).
-  _observedPeerFeed = null;
-  // Last peer key (`addr:port`) we emitted a devlog for, per branch. The libc
-  // connect() observer fires on EVERY UDP connect() — including every DNS
-  // lookup to the resolver — so logging unconditionally floods the JS→Python
-  // message channel (hundreds of identical lines) and, at Ctrl+C, the
-  // un-drained backlog stalls script.unload()/session.detach(). We therefore
-  // log only when the peer actually changes; the stored _observedPeer is
-  // updated regardless, so capture behavior is unchanged.
-  _lastLoggedObservedKey = null;
-  _lastLoggedIgnoredKey = null;
-  // Native connection pointer -> its resolved key/4-tuple (see resolveLinked).
-  _linked = new LruMap(MAX_LINKED_CONNECTIONS);
-  // client_random of connections without a linked entry (layout unknown or
-  // addresses unreadable), keyed by pointer; their connKey is the pointer.
-  _unlinkedClientRandom = new LruMap(MAX_LINKED_CONNECTIONS);
+  constructor() {
+    this._connections = /* @__PURE__ */ new Map();
+    this._streamToConn = /* @__PURE__ */ new Map();
+    this._observedPeer = null;
+    this._observedPeerFeed = null;
+    this._lastLoggedObservedKey = null;
+    this._lastLoggedIgnoredKey = null;
+    this._linked = new LruMap(MAX_LINKED_CONNECTIONS);
+    this._unlinkedClientRandom = new LruMap(MAX_LINKED_CONNECTIONS);
+  }
   /**
    * Register a new QUIC connection.
    * @param connPtr  Native pointer to the connection object (as hex string key)
@@ -46834,20 +46312,16 @@ function candidateOffsets(pointerSize12) {
   return offsets2;
 }
 var QuicheStreamIdLearner = class {
-  /** The STREAM-frame hooks: not expected, being located, or live (their ids are the oracle). */
-  oracle = "none";
-  learnedOffset = null;
-  failed = false;
-  observations = 0;
-  candidates = null;
-  seeded = false;
-  /** The seeded offset's score while it is still unconfirmed. */
-  seedCheck = null;
-  seen = new LruMap(MAX_ORACLE_CONNECTIONS);
-  /** Called once when a seeded offset is confirmed (true) or contradicted and dropped (false). */
-  onSeedSettled;
-  /** Called once when learning ends: an offset was adopted ("learned") or the budget ran out ("failed"). */
-  onLearningSettled;
+  constructor() {
+    this.oracle = "none";
+    this.learnedOffset = null;
+    this.failed = false;
+    this.observations = 0;
+    this.candidates = null;
+    this.seeded = false;
+    this.seedCheck = null;
+    this.seen = new LruMap(MAX_ORACLE_CONNECTIONS);
+  }
   /** The STREAM-frame hooks are live: from now on ids are learned against them. */
   enableOracle() {
     this.oracle = "live";
@@ -46965,7 +46439,7 @@ var QuicheStreamIdLearner = class {
     const window = windowOf ? windowOf() : readStreamIdWindow(mem, stream, streamSession);
     if (!window)
       return;
-    this.candidates ??= candidateOffsets(mem.pointerSize).map(newCandidate);
+    this.candidates ?? (this.candidates = candidateOffsets(mem.pointerSize).map(newCandidate));
     for (const c of this.candidates) {
       const value = readWindowU32(window, c.offset);
       if (value !== null)
@@ -46999,7 +46473,7 @@ var QuicheStreamIdLearner = class {
 // agent/quic/shared/quiche_records.ts
 var MAX_LAYOUT_ATTEMPTS = 64;
 function streamIdLearner(state3) {
-  state3.streamIds ??= new QuicheStreamIdLearner();
+  state3.streamIds ?? (state3.streamIds = new QuicheStreamIdLearner());
   return state3.streamIds;
 }
 var quicheLayoutStates = /* @__PURE__ */ new Map();
@@ -47401,11 +46875,9 @@ var MAX_TRACKED_STREAMS = 4096;
 var MAX_PENDING_BYTES_TOTAL = 16 << 20;
 var IGNORED = -1;
 var QuicStreamReassembler = class {
-  maxPendingTotal;
-  streams;
-  pendingTotal = 0;
   constructor(maxStreams = MAX_TRACKED_STREAMS, maxPendingTotal = MAX_PENDING_BYTES_TOTAL) {
     this.maxPendingTotal = maxPendingTotal;
+    this.pendingTotal = 0;
     this.streams = new LruMap(maxStreams, (_key, state3) => {
       this.pendingTotal -= state3.pendingBytes;
     });
@@ -47513,10 +46985,11 @@ function isUniStream(streamId) {
   return (streamId & 2) !== 0;
 }
 var QuicheConnectionCapture = class {
-  modes = new LruMap(MAX_TRACKED_CONNECTIONS);
-  streamOwners = new LruMap(MAX_TRACKED_STREAM_OWNERS);
-  /** "bodies" connections with at least one frame-owned stream. */
-  frameOwning = new LruMap(MAX_TRACKED_CONNECTIONS);
+  constructor() {
+    this.modes = new LruMap(MAX_TRACKED_CONNECTIONS);
+    this.streamOwners = new LruMap(MAX_TRACKED_STREAM_OWNERS);
+    this.frameOwning = new LruMap(MAX_TRACKED_CONNECTIONS);
+  }
   /** Capture path already decided for `connection`, or undefined (does not decide). */
   modeOf(connection) {
     return this.modes.get(connection);
@@ -47936,9 +47409,6 @@ function holdClock(timeoutMs) {
   };
 }
 var HoldTimer = class {
-  clock;
-  onDue;
-  handle = null;
   /**
    * `onDue` runs when the timer fires (not during shutdown); `onPreShutdown`
    * must release everything held and be a no-op when nothing is.
@@ -47946,6 +47416,7 @@ var HoldTimer = class {
   constructor(clock, onDue, onPreShutdown) {
     this.clock = clock;
     this.onDue = onDue;
+    this.handle = null;
     registerPreShutdownFlush(onPreShutdown);
   }
   get armed() {
@@ -47991,20 +47462,14 @@ function sizeOf(entry) {
   return entry.data.byteLength + (entry.window?.bytes.length ?? 0);
 }
 var QuicheBodyQueue = class {
-  release;
-  maxRecords;
-  maxBytes;
-  clock;
-  entries = [];
-  bytes = 0;
-  timer;
-  /** While true, a timeout keeps holding (up to MAX_PENDING_BODY_HOLD_MS from the oldest record). */
-  holdWhile = () => false;
   constructor(release, maxRecords = MAX_PENDING_BODIES, maxBytes = MAX_PENDING_BODY_BYTES, clock = holdClock(PENDING_BODY_TIMEOUT_MS)) {
     this.release = release;
     this.maxRecords = maxRecords;
     this.maxBytes = maxBytes;
     this.clock = clock;
+    this.entries = [];
+    this.bytes = 0;
+    this.holdWhile = () => false;
     this.timer = new HoldTimer(clock, () => this.onTimeout(), () => this.flushUnattributed());
   }
   get size() {
@@ -48070,17 +47535,9 @@ var MAX_EGRESS_HELD_BYTES = 1 << 20;
 var EGRESS_HOLD_TIMEOUT_MS = 3e3;
 var MAX_EGRESS_HOLD_MS = 15e3;
 var QuicheEgressHold = class {
-  release;
-  sessions;
-  timer;
-  clock;
-  maxChunks;
-  maxBytes;
-  sizeOf;
-  holdWhile;
-  bytes = 0;
   constructor(release, options = {}) {
     this.release = release;
+    this.bytes = 0;
     this.clock = options.clock ?? holdClock(EGRESS_HOLD_TIMEOUT_MS);
     this.maxChunks = options.maxChunks ?? MAX_EGRESS_HELD_CHUNKS;
     this.maxBytes = options.maxBytes ?? MAX_EGRESS_HELD_BYTES;
@@ -48484,9 +47941,8 @@ async function installQuicheFrameHooks(moduleName) {
 // agent/quic/shared/quiche_frame_hook_gate.ts
 init_node_globals();
 var FrameHookGate = class {
-  frameHooked = false;
-  outcome;
   constructor(install2) {
+    this.frameHooked = false;
     this.outcome = install2.then((hooked) => {
       this.frameHooked = hooked;
       return hooked;
@@ -50319,10 +49775,6 @@ function load_macos_hooking_agent() {
 init_shared_structures();
 var _masterKeyBuf2 = Memory.alloc(48);
 var LibreSSL_MacOS = class extends OpenSSL_BoringSSL2 {
-  moduleName;
-  socket_library;
-  SSL_get_client_random_fn = null;
-  SSL_SESSION_get_master_key_fn = null;
   constructor(moduleName, socket_library6, is_base_hook) {
     var library_method_mapping = {};
     library_method_mapping[`*${moduleName}*`] = [
@@ -50343,6 +49795,8 @@ var LibreSSL_MacOS = class extends OpenSSL_BoringSSL2 {
     super(moduleName, socket_library6, is_base_hook, library_method_mapping);
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
+    this.SSL_get_client_random_fn = null;
+    this.SSL_SESSION_get_master_key_fn = null;
     this.bindSslFdAndSessionFunctions();
     const crAddr = this.addresses[this.moduleName]["SSL_get_client_random"];
     if (crAddr && !crAddr.isNull()) {
@@ -50555,9 +50009,6 @@ function s2ntls_execute_modern2(moduleName, is_base_hook) {
 init_node_globals();
 init_shared_structures();
 var OpenSSL_BoringSSL_Linux = class extends OpenSSL_BoringSSL2 {
-  moduleName;
-  socket_library;
-  default_pattern;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
@@ -50686,8 +50137,6 @@ var OpenSSL_BoringSSL_Linux = class extends OpenSSL_BoringSSL2 {
   }
 };
 var OpenSSL_From_Python_Linux = class extends OpenSSL_BoringSSL2 {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     var library_method_mapping = {};
     library_method_mapping[`*${moduleName}*`] = ["SSL_CTX_set_keylog_callback", "SSL_CTX_new", "SSL_new", "SSL_get_SSL_CTX"];
@@ -50778,22 +50227,11 @@ init_node_globals();
 init_node_globals();
 init_shared_structures();
 var WolfSSL2 = class _WolfSSL {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  static wolfSSL_get_server_random;
-  static wolfSSL_get_client_random;
-  static wolfSSL_get_fd;
-  static wolfSSL_get_session;
-  static wolfSSL_SESSION_get_master_key;
   constructor(moduleName, socket_library6, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
     if (typeof passed_library_method_mapping !== "undefined") {
       this.library_method_mapping = passed_library_method_mapping;
     } else {
@@ -50888,8 +50326,6 @@ var WolfSSL2 = class _WolfSSL {
 // agent/legacy/tls/platforms/linux/wolfssl_linux.ts
 init_shared_structures();
 var WolfSSL_Linux = class extends WolfSSL2 {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6);
     this.moduleName = moduleName;
@@ -50971,8 +50407,6 @@ function wolfssl_execute2(moduleName, is_base_hook) {
 // agent/legacy/tls/platforms/linux/nss_linux.ts
 init_node_globals();
 var NSS_Linux = class extends NSS {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6) {
     var library_method_mapping = {};
     library_method_mapping[`*${moduleName}*`] = ["PR_Write", "PR_Read", "PR_FileDesc2NativeHandle", "PR_GetPeerName", "PR_GetSockName", "PR_GetNameForIdentity", "PR_GetDescType"];
@@ -51003,17 +50437,11 @@ init_node_globals();
 init_node_globals();
 init_shared_structures();
 var mbed_TLS2 = class _mbed_TLS {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
   constructor(moduleName, socket_library6, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
     if (typeof passed_library_method_mapping !== "undefined") {
       this.library_method_mapping = passed_library_method_mapping;
     } else {
@@ -51119,8 +50547,6 @@ var mbed_TLS2 = class _mbed_TLS {
 
 // agent/legacy/tls/platforms/linux/mbedTLS_linux.ts
 var mbed_TLS_Linux = class extends mbed_TLS2 {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6) {
     super(moduleName, socket_library6);
     this.moduleName = moduleName;
@@ -51150,25 +50576,11 @@ init_node_globals();
 init_node_globals();
 init_shared_structures();
 var S2nTLS2 = class _S2nTLS {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  static s2n_get_read_fd;
-  static s2n_get_write_fd;
-  static s2n_set_key_log_cb;
-  //this function logs the given keylog line
-  static keylog_callback = new NativeCallback(function(ctxPtr, conn, logline, len) {
-    devlog("invoking keylog_callback from s2ntls");
-    sendKeylog(logline.readCString(len.toInt32()));
-    return 1;
-  }, "int", ["pointer", "pointer", "pointer", "pointer"]);
   constructor(moduleName, socket_library6, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
     if (typeof passed_library_method_mapping !== "undefined") {
       this.library_method_mapping = passed_library_method_mapping;
     } else {
@@ -51257,12 +50669,15 @@ var S2nTLS2 = class _S2nTLS {
     });
   }
 };
+S2nTLS2.keylog_callback = new NativeCallback(function(ctxPtr, conn, logline, len) {
+  devlog("invoking keylog_callback from s2ntls");
+  sendKeylog(logline.readCString(len.toInt32()));
+  return 1;
+}, "int", ["pointer", "pointer", "pointer", "pointer"]);
 
 // agent/legacy/tls/platforms/linux/s2ntls_linux.ts
 init_shared_structures();
 var S2nTLS_Linux = class extends S2nTLS2 {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6);
     this.moduleName = moduleName;
@@ -51303,9 +50718,6 @@ function s2ntls_execute2(moduleName, is_base_hook) {
 // agent/legacy/tls/platforms/linux/cronet_linux.ts
 init_node_globals();
 var Cronet_Linux = class extends Cronet {
-  moduleName;
-  socket_library;
-  default_pattern;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
@@ -51581,22 +50993,12 @@ init_node_globals();
 init_node_globals();
 init_shared_structures();
 var matrix_SSL = class _matrix_SSL {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  /** Socket fd of the last successful connect() (install_helper_hook); -1 until then. */
-  fd = -1;
-  static matrixSslNewCLientSession;
-  static sessionId;
-  static matrixSslGetSid;
   constructor(moduleName, socket_library6, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
+    this.fd = -1;
     if (typeof passed_library_method_mapping !== "undefined") {
       this.library_method_mapping = passed_library_method_mapping;
     } else {
@@ -51674,8 +51076,6 @@ var matrix_SSL = class _matrix_SSL {
 
 // agent/legacy/tls/platforms/linux/matrixssl_linux.ts
 var matrix_SSL_Linux = class extends matrix_SSL {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6);
     this.moduleName = moduleName;
@@ -51767,10 +51167,6 @@ function rustls_execute_modern2(moduleName, is_base_hook) {
 // agent/legacy/tls/platforms/linux/rustls_linux.ts
 init_node_globals();
 var Rustls_Linux = class extends RusTLS {
-  moduleName;
-  socket_library;
-  default_pattern;
-  default_pattern_12;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
@@ -51924,9 +51320,6 @@ function gotls_execute_modern3(moduleName, is_base_hook) {
 // agent/legacy/tls/platforms/linux/gotls_linux.ts
 init_node_globals();
 var GoTLS_Linux = class extends GoTLS2 {
-  moduleName;
-  socket_library;
-  default_pattern;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
@@ -52442,22 +51835,9 @@ var DATACENTER_ID_OFFSET = 20;
 // agent/mtproto/libs/tgnet_telegram.ts
 var MTPROTO_MAX_PLAINTEXT_BYTES = 1 << 20;
 var TGNET_Telegram = class {
-  module_name;
-  addresses;
-  /**
-   * Cached NativeFunction wrapper for Datacenter::getDatacenterId, resolved
-   * lazily on first onLeave. `undefined` = not resolved yet, `null` = resolved
-   * to "unavailable" (symbol missing) so we stop retrying.
-   */
-  _getDatacenterIdFn = void 0;
-  /**
-   * Dedup set keyed by `auth_key_hex|key_type` (the key BYTES are the stable
-   * identity). getAuthKey is called very frequently; keying on the bytes emits
-   * each distinct key exactly once, independent of whether the id OUT-param was
-   * populated on a given call.
-   */
-  _emittedKeys = /* @__PURE__ */ new Set();
   constructor(moduleName) {
+    this._getDatacenterIdFn = void 0;
+    this._emittedKeys = /* @__PURE__ */ new Set();
     this.module_name = moduleName;
     this.addresses = {};
   }
@@ -53346,17 +52726,17 @@ function zeroCounts() {
   return { "cronet": 0, "gms-cronet": 0, "httpengine": 0, "webview": 0 };
 }
 var RequestContextState = class {
-  installed = false;
-  teardownRegistered = false;
-  overloads = [];
-  hookedClassKeys = /* @__PURE__ */ new Set();
-  /** WebViewClient (sub)classes reflected once and found not to declare shouldInterceptRequest. */
-  nonInterceptingClassKeys = /* @__PURE__ */ new Set();
-  requests = new LruMap(DEFAULT_LRU_CAPACITY);
-  nextReqId = createReqIdCounter();
-  /** tids currently inside an app-subclass shouldInterceptRequest (suppresses the base-class double emit). */
-  interceptInFlight = /* @__PURE__ */ new Set();
-  counts = zeroCounts();
+  constructor() {
+    this.installed = false;
+    this.teardownRegistered = false;
+    this.overloads = [];
+    this.hookedClassKeys = /* @__PURE__ */ new Set();
+    this.nonInterceptingClassKeys = /* @__PURE__ */ new Set();
+    this.requests = new LruMap(DEFAULT_LRU_CAPACITY);
+    this.nextReqId = createReqIdCounter();
+    this.interceptInFlight = /* @__PURE__ */ new Set();
+    this.counts = zeroCounts();
+  }
   reset() {
     this.installed = false;
     this.overloads.length = 0;
@@ -53413,14 +52793,9 @@ function hookOverloads(klass, method2, label, handler, deps, opts = {}) {
   return hooked;
 }
 var JavaRuntime = class {
-  deps;
-  system;
-  thread;
-  throwable;
-  androidLog;
-  threadNames = new LruMap(THREAD_NAME_CACHE_CAPACITY);
   constructor(bridge, deps) {
     this.deps = deps;
+    this.threadNames = new LruMap(THREAD_NAME_CACHE_CAPACITY);
     this.system = bridge.use("java.lang.System");
     this.thread = bridge.use("java.lang.Thread");
     this.throwable = bridge.use("java.lang.Throwable");
@@ -53944,7 +53319,7 @@ function load_android_hooking_agent() {
     // shipped arm64 fallback ssl_log_secret pattern hits exactly once.
     { platform: plattform_name3, pattern: /.*libchrome\.so/, hookFn: use_modern ? cronet_execute_modern : cronet_execute, library: "Cronet (Chrome)", libraryType: "boringssl", protocol: "tls" },
     { platform: plattform_name3, pattern: /.*libwarp_mobile.*\.so/, hookFn: use_modern ? cronet_execute_modern : cronet_execute, library: "Cronet (Warp Mobile)", libraryType: "boringssl", protocol: "tls" },
-    { platform: plattform_name3, pattern: /.*lib*quiche*.*\.so/, hookFn: use_modern ? cronet_execute_modern : cronet_execute, library: "Cronet (QUICHE)", libraryType: "boringssl", protocol: "tls" },
+    { platform: plattform_name3, pattern: /.*libquiche.*\.so/, hookFn: use_modern ? cronet_execute_modern : cronet_execute, library: "Cronet (QUICHE)", libraryType: "boringssl", protocol: "tls" },
     { platform: plattform_name3, pattern: /.*librustls.*\.so/, hookFn: use_modern ? rustls_execute_modern : rustls_execute, library: "Rustls", libraryType: "rustls", protocol: "tls" },
     fizzAndroidRow(),
     { platform: plattform_name3, pattern: /.*libstartup.*\.so/, hookFn: metartc_execute, library: "metaRTC", protocol: "tls" },
@@ -54150,8 +53525,6 @@ init_shared_structures();
 // agent/legacy/tls/platforms/ios/openssl_boringssl_ios.ts
 init_node_globals();
 var OpenSSL_BoringSSL_iOS = class extends OpenSSL_BoringSSL2 {
-  moduleName;
-  socket_library;
   install_tls_keys_callback_hook() {
     if (ObjC.available) {
       const setInfoCallback = this.addresses[this.module_name]["SSL_CTX_set_info_callback"];
@@ -54215,9 +53588,6 @@ function libressl_execute_modern3(moduleName, is_base_hook) {
 // agent/legacy/tls/platforms/ios/cronet_ios.ts
 init_node_globals();
 var Cronet_iOS = class extends Cronet {
-  moduleName;
-  socket_library;
-  default_pattern;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
@@ -54304,18 +53674,11 @@ init_node_globals();
 init_node_globals();
 init_shared_structures();
 var Flutter2 = class {
-  moduleName;
-  socket_library;
-  passed_library_method_mapping;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
-  is_base_hook;
   constructor(moduleName, socket_library6, is_base_hook, passed_library_method_mapping) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
     this.passed_library_method_mapping = passed_library_method_mapping;
+    this.library_method_mapping = {};
     this.module_name = moduleName;
     this.is_base_hook = is_base_hook;
     if (typeof passed_library_method_mapping !== "undefined") {
@@ -54402,9 +53765,6 @@ var Flutter2 = class {
 
 // agent/legacy/tls/platforms/ios/flutter_ios.ts
 var Flutter_iOS = class extends Flutter2 {
-  moduleName;
-  socket_library;
-  default_pattern;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
@@ -54549,11 +53909,9 @@ init_shared_structures();
 init_node_globals();
 var DEFAULT_MAX_TRACKED_HANDSHAKES = 1024;
 var Tls13PhaseTracker = class {
-  maxTracked;
-  // Set iteration order is insertion order, so the first element is the oldest.
-  awaitingAppPhase = /* @__PURE__ */ new Set();
   constructor(maxTracked = DEFAULT_MAX_TRACKED_HANDSHAKES) {
     this.maxTracked = maxTracked;
+    this.awaitingAppPhase = /* @__PURE__ */ new Set();
     if (!(maxTracked >= 1)) {
       throw new RangeError(`maxTracked must be >= 1, got ${maxTracked}`);
     }
@@ -54595,21 +53953,11 @@ var keylog = (key, tlsVersion) => {
   devlog(`Exporting TLS 1.${tlsVersion} handshake keying material`);
   sendKeylog(key);
 };
-var TLSVersion;
-(function(TLSVersion4) {
-  TLSVersion4[TLSVersion4["ONE_TWO"] = 2] = "ONE_TWO";
-  TLSVersion4[TLSVersion4["ONE_THREE"] = 3] = "ONE_THREE";
-})(TLSVersion || (TLSVersion = {}));
 var SSPI_Windows = class {
-  moduleName;
-  socket_library;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
   constructor(moduleName, socket_library6, is_base_hook) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
+    this.library_method_mapping = {};
     this.library_method_mapping[`*${moduleName}*`] = ["DecryptMessage", "EncryptMessage"];
     if (experimental) {
       log(`ncrypt.dll was loaded & will be hooked on Windows!`);
@@ -54748,7 +54096,11 @@ var SSPI_Windows = class {
         onLeave: function(retval) {
           var master_key = parse_h_master_key(this.phMasterKey.readPointer());
           devlog("Got masterkey from SslGenerateMasterKey");
-          keylog("CLIENT_RANDOM " + this.client_random + " " + master_key, TLSVersion.ONE_TWO);
+          keylog(
+            "CLIENT_RANDOM " + this.client_random + " " + master_key,
+            2
+            /* TLSVersion.ONE_TWO */
+          );
         }
       });
     if (this.addresses[this.module_name]["SslImportMasterKey"] != null)
@@ -54761,7 +54113,11 @@ var SSPI_Windows = class {
         onLeave: function(retval) {
           var master_key = parse_h_master_key(this.phMasterKey.readPointer());
           devlog("[*] Got masterkey from SslImportMasterKey");
-          keylog("CLIENT_RANDOM " + this.client_random + " " + master_key, TLSVersion.ONE_TWO);
+          keylog(
+            "CLIENT_RANDOM " + this.client_random + " " + master_key,
+            2
+            /* TLSVersion.ONE_TWO */
+          );
         }
       });
     if (this.addresses[this.module_name]["SslGenerateSessionKeys"] != null)
@@ -54773,7 +54129,11 @@ var SSPI_Windows = class {
           this.client_random = parse_parameter_list(this.pParameterList, "SslGenerateSessionKeys") || client_randoms[this.threadId] || "???";
           var master_key = parse_h_master_key(this.hMasterKey);
           devlog("Got masterkey from SslGenerateSessionKeys");
-          keylog("CLIENT_RANDOM " + this.client_random + " " + master_key, TLSVersion.ONE_TWO);
+          keylog(
+            "CLIENT_RANDOM " + this.client_random + " " + master_key,
+            2
+            /* TLSVersion.ONE_TWO */
+          );
         },
         onLeave: function(retval) {
         }
@@ -54798,8 +54158,16 @@ var SSPI_Windows = class {
         onLeave: function(retval) {
           var key1 = get_secret_from_BDDD(this.retkey1.readPointer());
           var key2 = get_secret_from_BDDD(this.retkey2.readPointer());
-          keylog("CLIENT_" + this.suffix + " " + this.client_random + " " + buf2hex(key1), TLSVersion.ONE_THREE);
-          keylog("SERVER_" + this.suffix + " " + this.client_random + " " + buf2hex(key2), TLSVersion.ONE_THREE);
+          keylog(
+            "CLIENT_" + this.suffix + " " + this.client_random + " " + buf2hex(key1),
+            3
+            /* TLSVersion.ONE_THREE */
+          );
+          keylog(
+            "SERVER_" + this.suffix + " " + this.client_random + " " + buf2hex(key2),
+            3
+            /* TLSVersion.ONE_THREE */
+          );
         }
       });
     if (this.addresses[this.module_name]["SslExpandExporterMasterKey"] != null)
@@ -54810,7 +54178,11 @@ var SSPI_Windows = class {
         },
         onLeave: function(retval) {
           var key = get_secret_from_BDDD(this.retkey.readPointer());
-          keylog("EXPORTER_SECRET " + this.client_random + " " + buf2hex(key), TLSVersion.ONE_THREE);
+          keylog(
+            "EXPORTER_SECRET " + this.client_random + " " + buf2hex(key),
+            3
+            /* TLSVersion.ONE_THREE */
+          );
         }
       });
   }
@@ -54836,11 +54208,6 @@ init_node_globals();
 init_shared_structures();
 var NCRYPT_BUFFER_STRIDE = Process.pointerSize === 8 ? 16 : 12;
 var NCRYPTBUFFER_SSL_CLIENT_RANDOM = 20;
-var TLSVersion2;
-(function(TLSVersion4) {
-  TLSVersion4[TLSVersion4["ONE_TWO"] = 2] = "ONE_TWO";
-  TLSVersion4[TLSVersion4["ONE_THREE"] = 3] = "ONE_THREE";
-})(TLSVersion2 || (TLSVersion2 = {}));
 function noteKeylog(line, tlsVersion) {
   devlog(`Exporting TLS 1.${tlsVersion} handshake keying material`);
   sendKeylog(line);
@@ -54918,7 +54285,11 @@ function installNcryptKeylogHooks(addresses, moduleName, options) {
         try {
           const masterKey = parseNcryptMasterKey(this.phMasterKey.readPointer());
           devlog(`Got masterkey from ${label}`);
-          noteKeylog("CLIENT_RANDOM " + this.client_random + " " + masterKey, TLSVersion2.ONE_TWO);
+          noteKeylog(
+            "CLIENT_RANDOM " + this.client_random + " " + masterKey,
+            2
+            /* TLSVersion.ONE_TWO */
+          );
           clientRandomByThread.delete(this.tid);
         } catch (e) {
           devlog(`${logPrefix} ${label} onLeave error: ${e}`);
@@ -54944,7 +54315,11 @@ function installNcryptKeylogHooks(addresses, moduleName, options) {
         try {
           const masterKey = parseNcryptMasterKey(hMasterKey);
           devlog(`Got masterkey from ${label}`);
-          noteKeylog("CLIENT_RANDOM " + clientRandom + " " + masterKey, TLSVersion2.ONE_TWO);
+          noteKeylog(
+            "CLIENT_RANDOM " + clientRandom + " " + masterKey,
+            2
+            /* TLSVersion.ONE_TWO */
+          );
           clientRandomByThread.delete(tid);
         } catch (e) {
           devlog(`${logPrefix} ${label} onEnter error: ${e}`);
@@ -54977,8 +54352,16 @@ function installNcryptKeylogHooks(addresses, moduleName, options) {
         try {
           const key1 = getSecretFromBDDD(this.retkey1.readPointer());
           const key2 = getSecretFromBDDD(this.retkey2.readPointer());
-          noteKeylog("CLIENT_" + this.suffix + " " + this.client_random + " " + toHexString(key1), TLSVersion2.ONE_THREE);
-          noteKeylog("SERVER_" + this.suffix + " " + this.client_random + " " + toHexString(key2), TLSVersion2.ONE_THREE);
+          noteKeylog(
+            "CLIENT_" + this.suffix + " " + this.client_random + " " + toHexString(key1),
+            3
+            /* TLSVersion.ONE_THREE */
+          );
+          noteKeylog(
+            "SERVER_" + this.suffix + " " + this.client_random + " " + toHexString(key2),
+            3
+            /* TLSVersion.ONE_THREE */
+          );
           if (this.isAppPhase) {
             clientRandomByThread.delete(this.tid);
           }
@@ -55000,7 +54383,11 @@ function installNcryptKeylogHooks(addresses, moduleName, options) {
       onLeave() {
         try {
           const key = getSecretFromBDDD(this.retkey.readPointer());
-          noteKeylog("EXPORTER_SECRET " + this.client_random + " " + toHexString(key), TLSVersion2.ONE_THREE);
+          noteKeylog(
+            "EXPORTER_SECRET " + this.client_random + " " + toHexString(key),
+            3
+            /* TLSVersion.ONE_THREE */
+          );
         } catch (e) {
           devlog(`${logPrefix} SslExpandExporterMasterKey onLeave error: ${e}`);
         }
@@ -55154,8 +54541,6 @@ function sspi_execute_modern(moduleName, is_base_hook) {
 init_node_globals();
 init_shared_structures();
 var OpenSSL_BoringSSL_Windows = class extends OpenSSL_BoringSSL2 {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     let mapping = {};
     mapping[`*${moduleName}*`] = ["SSL_read", "SSL_write", "SSL_get_fd", "SSL_get_session", "SSL_SESSION_get_id", "SSL_new"];
@@ -55188,8 +54573,6 @@ var OpenSSL_BoringSSL_Windows = class extends OpenSSL_BoringSSL2 {
   }
 };
 var OpenSSL_From_Python_Windows = class extends OpenSSL_BoringSSL2 {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     var library_method_mapping = {};
     library_method_mapping[`*${moduleName}*`] = ["SSL_CTX_set_keylog_callback", "SSL_CTX_new", "SSL_new", "SSL_get_SSL_CTX"];
@@ -55305,8 +54688,6 @@ function libressl_execute4(moduleName, is_base_hook) {
 // agent/legacy/tls/platforms/windows/gnutls_windows.ts
 init_node_globals();
 var GnuTLS_Windows = class extends GnuTLS2 {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6);
     this.moduleName = moduleName;
@@ -55332,8 +54713,6 @@ function gnutls_execute_modern4(moduleName, is_base_hook) {
 // agent/legacy/tls/platforms/windows/mbedTLS_windows.ts
 init_node_globals();
 var mbed_TLS_Windows = class extends mbed_TLS2 {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6);
     this.moduleName = moduleName;
@@ -55366,8 +54745,6 @@ function mbedTLS_execute_modern3(moduleName, is_base_hook) {
 // agent/legacy/tls/platforms/windows/nss_windows.ts
 init_node_globals();
 var NSS_Windows = class extends NSS {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     var library_method_mapping = nssWindowsMethodMapping(moduleName, String(socket_library6));
     super(moduleName, socket_library6, library_method_mapping);
@@ -55401,8 +54778,6 @@ function nss_execute_modern4(moduleName, is_base_hook) {
 // agent/legacy/tls/platforms/windows/wolfssl_windows.ts
 init_node_globals();
 var WolfSSL_Windows = class extends WolfSSL2 {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     let mapping = {};
     mapping[`*${moduleName}*`] = ["wolfSSL_read", "wolfSSL_write", "wolfSSL_get_fd", "wolfSSL_get_session", "wolfSSL_connect", "wolfSSL_KeepArrays"];
@@ -55432,8 +54807,6 @@ function wolfssl_execute_modern3(moduleName, is_base_hook) {
 // agent/legacy/tls/platforms/windows/matrixssl_windows.ts
 init_node_globals();
 var matrix_SSL_Windows = class extends matrix_SSL {
-  moduleName;
-  socket_library;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6);
     this.moduleName = moduleName;
@@ -55463,9 +54836,6 @@ init_shared_structures();
 var EXCLUDED_MODULE_SUFFIXES2 = ["_backup.dll", "_old.dll"];
 var EXCLUDED_MODULE_PREFIXES = ["test_"];
 var Cronet_Windows = class extends Cronet {
-  moduleName;
-  socket_library;
-  default_pattern;
   constructor(moduleName, socket_library6, is_base_hook) {
     super(moduleName, socket_library6, is_base_hook);
     this.moduleName = moduleName;
@@ -55671,21 +55041,11 @@ var keylog2 = (key, tlsVersion) => {
   devlog(`Exporting TLS 1.${tlsVersion} handshake keying material`);
   sendKeylog(key);
 };
-var TLSVersion3;
-(function(TLSVersion4) {
-  TLSVersion4[TLSVersion4["ONE_TWO"] = 2] = "ONE_TWO";
-  TLSVersion4[TLSVersion4["ONE_THREE"] = 3] = "ONE_THREE";
-})(TLSVersion3 || (TLSVersion3 = {}));
 var LSASS_Windows = class {
-  moduleName;
-  socket_library;
-  // global variables
-  library_method_mapping = {};
-  addresses;
-  module_name;
   constructor(moduleName, socket_library6, is_base_hook) {
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
+    this.library_method_mapping = {};
     log(`ncrypt.dll was loaded & will be hooked on Windows!`);
     this.library_method_mapping["*ncrypt*.dll"] = ["SslHashHandshake", "SslGenerateMasterKey", "SslImportMasterKey", "SslGenerateSessionKeys", "SslExpandExporterMasterKey", "SslExpandTrafficKeys"];
     this.library_method_mapping[`*${socket_library6}*`] = ["getpeername", "getsockname", "ntohs", "ntohl"];
@@ -55752,7 +55112,11 @@ var LSASS_Windows = class {
         onLeave: function(retval) {
           var master_key = parse_h_master_key(this.phMasterKey.readPointer());
           devlog("Got masterkey from SslGenerateMasterKey");
-          keylog2("CLIENT_RANDOM " + this.client_random + " " + master_key, TLSVersion3.ONE_TWO);
+          keylog2(
+            "CLIENT_RANDOM " + this.client_random + " " + master_key,
+            2
+            /* TLSVersion.ONE_TWO */
+          );
         }
       });
     if (this.addresses[this.module_name]["SslImportMasterKey"] != null)
@@ -55765,7 +55129,11 @@ var LSASS_Windows = class {
         onLeave: function(retval) {
           var master_key = parse_h_master_key(this.phMasterKey.readPointer());
           devlog("[*] Got masterkey from SslImportMasterKey");
-          keylog2("CLIENT_RANDOM " + this.client_random + " " + master_key, TLSVersion3.ONE_TWO);
+          keylog2(
+            "CLIENT_RANDOM " + this.client_random + " " + master_key,
+            2
+            /* TLSVersion.ONE_TWO */
+          );
         }
       });
     if (this.addresses[this.module_name]["SslGenerateSessionKeys"] != null)
@@ -55777,7 +55145,11 @@ var LSASS_Windows = class {
           this.client_random = parse_parameter_list(this.pParameterList, "SslGenerateSessionKeys") || client_randoms[this.threadId] || "???";
           var master_key = parse_h_master_key(this.hMasterKey);
           devlog("Got masterkey from SslGenerateSessionKeys");
-          keylog2("CLIENT_RANDOM " + this.client_random + " " + master_key, TLSVersion3.ONE_TWO);
+          keylog2(
+            "CLIENT_RANDOM " + this.client_random + " " + master_key,
+            2
+            /* TLSVersion.ONE_TWO */
+          );
         },
         onLeave: function(retval) {
         }
@@ -55802,8 +55174,16 @@ var LSASS_Windows = class {
         onLeave: function(retval) {
           var key1 = get_secret_from_BDDD(this.retkey1.readPointer());
           var key2 = get_secret_from_BDDD(this.retkey2.readPointer());
-          keylog2("CLIENT_" + this.suffix + " " + this.client_random + " " + buf2hex(key1), TLSVersion3.ONE_THREE);
-          keylog2("SERVER_" + this.suffix + " " + this.client_random + " " + buf2hex(key2), TLSVersion3.ONE_THREE);
+          keylog2(
+            "CLIENT_" + this.suffix + " " + this.client_random + " " + buf2hex(key1),
+            3
+            /* TLSVersion.ONE_THREE */
+          );
+          keylog2(
+            "SERVER_" + this.suffix + " " + this.client_random + " " + buf2hex(key2),
+            3
+            /* TLSVersion.ONE_THREE */
+          );
         }
       });
     if (this.addresses[this.module_name]["SslExpandExporterMasterKey"] != null)
@@ -55814,7 +55194,11 @@ var LSASS_Windows = class {
         },
         onLeave: function(retval) {
           var key = get_secret_from_BDDD(this.retkey.readPointer());
-          keylog2("EXPORTER_SECRET " + this.client_random + " " + buf2hex(key), TLSVersion3.ONE_THREE);
+          keylog2(
+            "EXPORTER_SECRET " + this.client_random + " " + buf2hex(key),
+            3
+            /* TLSVersion.ONE_THREE */
+          );
         }
       });
   }
@@ -57928,45 +57312,43 @@ registerHookContributor([
 // agent/util/anti_root.ts
 init_node_globals();
 var AntiRoot = class {
-  RootPackages = [
-    "com.noshufou.android.su",
-    "com.noshufou.android.su.elite",
-    "eu.chainfire.supersu",
-    "com.koushikdutta.superuser",
-    "com.thirdparty.superuser",
-    "com.yellowes.su",
-    "com.koushikdutta.rommanager",
-    "com.koushikdutta.rommanager.license",
-    "com.dimonvideo.luckypatcher",
-    "com.chelpus.lackypatch",
-    "com.ramdroid.appquarantine",
-    "com.ramdroid.appquarantinepro",
-    "com.devadvance.rootcloak",
-    "com.devadvance.rootcloakplus",
-    "de.robv.android.xposed.installer",
-    "com.saurik.substrate",
-    "com.zachspong.temprootremovejb",
-    "com.amphoras.hidemyroot",
-    "com.amphoras.hidemyrootadfree",
-    "com.formyhm.hiderootPremium",
-    "com.formyhm.hideroot",
-    "me.phh.superuser",
-    "eu.chainfire.supersu.pro",
-    "com.kingouser.com",
-    "com.topjohnwu.magisk"
-  ];
-  RootBinaries = ["su", "busybox", "supersu", "Superuser.apk", "KingoUser.apk", "SuperSu.apk", "magisk"];
-  RootProperties = {
-    "ro.build.selinux": "1",
-    "ro.debuggable": "0",
-    "service.adb.root": "0",
-    "ro.secure": "1"
-  };
-  RootPropertiesKeys = [];
-  addresses;
-  module_name;
-  library_method_mapping = {};
   constructor() {
+    this.RootPackages = [
+      "com.noshufou.android.su",
+      "com.noshufou.android.su.elite",
+      "eu.chainfire.supersu",
+      "com.koushikdutta.superuser",
+      "com.thirdparty.superuser",
+      "com.yellowes.su",
+      "com.koushikdutta.rommanager",
+      "com.koushikdutta.rommanager.license",
+      "com.dimonvideo.luckypatcher",
+      "com.chelpus.lackypatch",
+      "com.ramdroid.appquarantine",
+      "com.ramdroid.appquarantinepro",
+      "com.devadvance.rootcloak",
+      "com.devadvance.rootcloakplus",
+      "de.robv.android.xposed.installer",
+      "com.saurik.substrate",
+      "com.zachspong.temprootremovejb",
+      "com.amphoras.hidemyroot",
+      "com.amphoras.hidemyrootadfree",
+      "com.formyhm.hiderootPremium",
+      "com.formyhm.hideroot",
+      "me.phh.superuser",
+      "eu.chainfire.supersu.pro",
+      "com.kingouser.com",
+      "com.topjohnwu.magisk"
+    ];
+    this.RootBinaries = ["su", "busybox", "supersu", "Superuser.apk", "KingoUser.apk", "SuperSu.apk", "magisk"];
+    this.RootProperties = {
+      "ro.build.selinux": "1",
+      "ro.debuggable": "0",
+      "service.adb.root": "0",
+      "ro.secure": "1"
+    };
+    this.RootPropertiesKeys = [];
+    this.library_method_mapping = {};
     this.library_method_mapping["libc.so"] = ["strstr", "fopen", "system"];
     this.module_name = "libc.so";
     this.addresses = readAddresses(this.module_name, this.library_method_mapping);

@@ -60,7 +60,14 @@ class DeviceConfig:
     # that carry the target's traffic; they are spawn-gated and instrumented too.
     profile_path: Optional[str] = None
     discover_seconds: Optional[float] = None
+    # --discover-baseline: idle seconds sampled first (new sockets afterwards rank first).
+    discover_baseline: float = 0.0
+    # --discover-probe: tlsLibHunter's binder probe before discovery (finds more delegates).
+    discover_probe: bool = False
     also_packages: List[str] = field(default_factory=list)
+    # --include-shared-delegates: also attach the profile's shared system processes;
+    # their keys go to <keylog>.shared (not attributable to the target).
+    include_shared_delegates: bool = False
 
     @property
     def profile_capture_requested(self) -> bool:

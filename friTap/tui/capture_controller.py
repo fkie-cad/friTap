@@ -20,6 +20,7 @@ from friTap.events import ERROR_SEVERITY_FATAL
 from friTap.tui.themes import c
 
 from .capture_debug_log import DebugLogMixin
+from .capture_discovery import DiscoveryGuidanceMixin
 from .capture_results import (  # noqa: F401 - helpers re-exported for tests and callers
     KEYLOG_TOTAL_STAT,
     CaptureResultsMixin,
@@ -82,6 +83,7 @@ def _pid_target_process_name(state) -> str | None:
 
 class CaptureController(
     SessionEndMixin,
+    DiscoveryGuidanceMixin,
     CaptureResultsMixin,
     DebugLogMixin,
     FridaServerPreflightMixin,
@@ -285,6 +287,7 @@ class CaptureController(
         """
         if self._capture_state == self.STATE_RUNNING:
             self._capture_state = self.STATE_STOPPING
+            self._cancel_live_discovery_hint()
             # Set before reading self._ssl_logger; the worker assigns the logger
             # before reading the flag, so at least one side sees the other.
             self._stop_requested = True
@@ -404,6 +407,7 @@ class CaptureController(
             # first USB device. Device selection still prefers device_id
             # (session_manager's `elif logger.mobile` only runs without one).
             device.mobile = state.device_id or True
+            self._apply_profile_capture(device, state)
 
         output = OutputConfig(
             pcap=state.pcap_path or None,
@@ -443,6 +447,14 @@ class CaptureController(
             protocols=_selected_protocols(state),
             debug_output=getattr(state, 'debug_log', False),
         )
+
+    @staticmethod
+    def _apply_profile_capture(device, state) -> None:
+        """Map the discovery profile / extra packages onto an Android USB capture."""
+        if getattr(state, "device_platform", "") != "android":
+            return
+        device.profile_path = getattr(state, "profile_path", "") or None
+        device.also_packages = list(getattr(state, "also_packages", None) or [])
 
     def start_capture(self, state) -> None:
         """Build config, wire the TUI handler and start the session on a worker thread.
@@ -608,6 +620,8 @@ class CaptureController(
         self._ssl_logger._tui_mode = True
         # The TUI hosts the session: never os._exit on a target death.
         self._ssl_logger._embedded = True  # see SSL_Logger.set_embedded
+        # The TUI shows its own discovery toast and offer instead of the CLI hint line.
+        self._ssl_logger.live_hints_enabled = False
         self._pending_config = None
         # A stop requested during the build had no logger to call; honour it
         # now (request_stop flips `running`, which __init__ set True).
@@ -648,6 +662,7 @@ class CaptureController(
         state = self._screen._get_state()
         if getattr(state, 'view_mode', 'legacy') == 'flow' and self._flow_collector is not None:
             self._screen._activate_flow_view()
+        self._arm_live_discovery_hint()
 
         if getattr(state, 'encapsulated_protocols', {}).get("ohttp", True):
             try:

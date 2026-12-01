@@ -126,6 +126,7 @@ nav:
     - Agent Skills: agents/skills.md
   - Troubleshooting:
     - Common Issues: troubleshooting/common-issues.md
+    - Frida Version Notes: troubleshooting/frida-versions.md
   - Development:
     - Contributing: development/contributing.md
     - Architecture: development/architecture.md

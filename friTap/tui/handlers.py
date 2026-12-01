@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from textual.css.query import NoMatches
 
+from ..discovery_hints import is_transport_secret
 from ..events import (
     ConsoleEvent,
     DatalogEvent,
@@ -50,6 +51,8 @@ class TuiOutputHandler(OutputHandler):
     def __init__(self, app: "FriTapApp") -> None:
         self._app = app
         self.key_count: int = 0
+        # Only transport secrets (not memory-scan findings) prove the target's TLS was seen.
+        self.tls_key_count: int = 0
 
     def setup(self, event_bus: "EventBus") -> None:
         self._event_bus = event_bus
@@ -73,6 +76,8 @@ class TuiOutputHandler(OutputHandler):
 
     def _on_keylog(self, event: KeylogEvent) -> None:
         self.key_count += 1
+        if is_transport_secret(event.protocol):
+            self.tls_key_count += 1
         self._app.call_from_thread(self._update_keylog_ui, event)
 
     def _on_console(self, event: ConsoleEvent) -> None:

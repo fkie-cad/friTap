@@ -55,7 +55,8 @@ class CaptureRequest:
     (``-H``). Empty ``protocols`` = ``--protocol auto``. ``capture`` (``keys``/``plaintext``/``full``) is
     what is written to disk. ``follow_exec`` is off by default: Frida child gating can crash fork children.
     ``profile`` (a tlsLibHunter discovery profile path) and ``also_packages`` map onto
-    ``--profile`` / ``--also-package`` (Android device captures only).
+    ``--profile`` / ``--also-package`` (Android device captures only); ``include_shared_delegates``
+    onto ``--include-shared-delegates`` (needs ``profile``).
     """
 
     target: str
@@ -73,6 +74,7 @@ class CaptureRequest:
     backend: str = FRIDA_BACKEND
     profile: Optional[str] = None
     also_packages: tuple[str, ...] = ()
+    include_shared_delegates: bool = False
 
     @property
     def tap_path(self) -> Path:
@@ -114,6 +116,8 @@ def _profile_flags(req: CaptureRequest) -> list[str]:
     flags = ["--profile", req.profile] if req.profile else []
     for package in req.also_packages:
         flags += ["--also-package", package]
+    if req.include_shared_delegates:
+        flags.append("--include-shared-delegates")
     return flags
 
 
@@ -227,7 +231,8 @@ def _validate_ebpf_request(req: CaptureRequest) -> None:
                  "use capture=plaintext or backend=frida")
     _reject_ebpf(req.host, "host", "eBPF capture does not support remote hosts",
                  "use device (ADB serial) or the local system")
-    for name in ("follow_exec", "anti_root", "protocol_options", "profile"):
+    for name in ("follow_exec", "anti_root", "protocol_options", "profile",
+                 "include_shared_delegates"):
         _reject_ebpf(getattr(req, name), name, f"eBPF capture does not support {name}",
                      "drop it or use backend=frida")
     _reject_ebpf(req.also_packages, "also_package", "eBPF capture does not support also_package",
@@ -238,6 +243,10 @@ def _validate_profile_request(req: CaptureRequest) -> None:
     """``profile``/``also_package`` need an Android device (``-m``); packages must be well-formed."""
     from friTap.android_discovery import is_valid_android_package, untrusted_excerpt
 
+    if req.include_shared_delegates and not req.profile:
+        raise ToolError("include_shared_delegates needs a profile", "bad_param",
+                        param="include_shared_delegates",
+                        hint="run discover_processes with write_profile and pass profile")
     requested = [name for name, value in (("profile", req.profile),
                                           ("also_package", req.also_packages)) if value]
     if not requested:

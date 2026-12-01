@@ -22,6 +22,28 @@ def _format_seconds(seconds):
     return f"{seconds:.3f}s" if 0 < seconds < 1 else f"{seconds:.1f}s"
 
 
+def _spawn_timeout_hints(error_text, parsed):
+    """Discovery hint lines for an Android app that Frida could not spawn in time; else [].
+
+    Launcher apps such as Gemini hand off to another app's process before their own
+    runs, so a plain ``-s <pkg>`` times out while a profile capture works.
+    """
+    from .discovery_hints import (
+        HINT_SPAWN_TIMEOUT,
+        build_hint,
+        format_hint_lines,
+        is_spawn_timeout_offer,
+    )
+    profile_requested = bool(getattr(parsed, "profile", None) or getattr(parsed, "discover", None)
+                             or getattr(parsed, "also_package", None))
+    if not is_spawn_timeout_offer(mobile=getattr(parsed, "mobile", None),
+                                  spawn=bool(getattr(parsed, "spawn", False)),
+                                  profile_requested=profile_requested, error_text=error_text):
+        return []
+    serial = parsed.mobile if isinstance(parsed.mobile, str) else None
+    return format_hint_lines(build_hint(HINT_SPAWN_TIMEOUT, getattr(parsed, "exec", None), serial))
+
+
 def _script_load_timeout_hints(elapsed_seconds, breadcrumb, timeout):
     """Return the user-facing message lines for a script-load timeout.
 

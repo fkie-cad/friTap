@@ -692,3 +692,14 @@ class ProcessFollowingMixin:
         registered = registered or {}
         return {"pid": pid, "process": registered.get("process"),
                 "role": registered.get("role") or self.DEFAULT_CHILD_ROLE}
+
+    def _main_origin(self) -> dict:
+        """``{pid, process, role}`` of the main target."""
+        return {"pid": getattr(self, "pid", None), "process": self._main_process_name(),
+                "role": self.MAIN_ORIGIN_ROLE}
+
+    def _instrument_origin(self, script, is_main: bool) -> Optional[dict]:
+        """Origin of an instrument() call: *script*'s process, else the main target's (memory-scan only)."""
+        if script is not None:
+            return self._origin_for_script(script)
+        return self._main_origin() if is_main else None

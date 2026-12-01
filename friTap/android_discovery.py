@@ -9,10 +9,11 @@ live discovery (``--discover``) needs it, imported lazily like in inspector.py.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 from .text_safety import visible_controls
 
@@ -29,9 +30,14 @@ DISCOVERY_SAMPLE_INTERVAL = 2.0
 # Dot-separated identifiers ("com.example.app"); no shell metacharacter can match.
 _ANDROID_PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$")
 # A package's own process ("pkg") or one of its ":name" processes ("pkg:googleapp").
-_PROCESS_SUFFIX_RE = re.compile(r"^[A-Za-z0-9_.]+$")
+# The suffix may itself contain colons: Chrome's isolated renderers are named
+# "com.android.chrome:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0".
+# No shell metacharacter can match.
+_PROCESS_SUFFIX_RE = re.compile(r"^[A-Za-z0-9_.][A-Za-z0-9_.:]{0,254}$")
 # Characters of an untrusted value quoted in an error message.
 _EXCERPT_LIMIT = 80
+# A ``Profile.gaps`` code ("no_root", "maps_unavailable", ...): short lowercase identifier.
+_GAP_CODE_RE = re.compile(r"^[a-z_]{1,40}$")
 
 
 class DiscoveryUnavailableError(RuntimeError):
@@ -93,6 +99,9 @@ class CaptureProfile:
     gate_packages: tuple = ()
     process_patterns: tuple = ()
     candidates: tuple = field(default_factory=tuple)
+    # ``{"code", "detail"}`` dicts: what the device did not let discovery see (codes validated,
+    # details escaped and capped).
+    gaps: tuple = ()
 
     def attributable_candidates(self) -> list:
         return [cand for cand in self.candidates if cand.is_attributable]
@@ -124,6 +133,24 @@ def _require_valid_candidate_names(cand: ProfileCandidate) -> None:
                          f"{untrusted_excerpt(cand.process)!r}")
 
 
+def _gap_from_dict(data: dict) -> dict:
+    """One ``{"code", "detail"}`` gap; the code must be a short ``[a-z_]`` identifier."""
+    code = data["code"]
+    if not isinstance(code, str) or not _GAP_CODE_RE.fullmatch(code):
+        raise ValueError(f"invalid gap code: {untrusted_excerpt(code)!r}")
+    return {"code": code, "detail": untrusted_excerpt(data.get("detail") or "")}
+
+
+def gap_lines(profile: CaptureProfile) -> list:
+    """``discovery incomplete: <code> (<detail>)`` for each gap of *profile*."""
+    return [_gap_line(gap) for gap in profile.gaps]
+
+
+def _gap_line(gap: dict) -> str:
+    detail = gap.get("detail")
+    return f"discovery incomplete: {gap['code']}" + (f" ({detail})" if detail else "")
+
+
 def profile_from_dict(data: dict) -> CaptureProfile:
     """Build a view; raises ValueError on a wrong schema or a malformed document."""
     if not isinstance(data, dict) or data.get("schema") != PROFILE_SCHEMA:
@@ -136,6 +163,7 @@ def profile_from_dict(data: dict) -> CaptureProfile:
                                 for pkg in data.get("gate_packages") or ()),
             process_patterns=tuple(str(p) for p in data.get("process_patterns") or ()),
             candidates=tuple(_candidate_from_dict(c) for c in data.get("candidates") or ()),
+            gaps=tuple(_gap_from_dict(gap) for gap in data.get("gaps") or ()),
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"malformed discovery profile: {exc}") from exc
@@ -157,28 +185,40 @@ def _import_discovery():
         from tlslibhunter.discovery import engine
     except ImportError as exc:
         raise DiscoveryUnavailableError(
-            "--discover needs tlsLibHunter with process discovery "
-            "(tlslibhunter.discovery); install or upgrade tlsLibHunter, or pass a "
+            "--discover needs tlsLibHunter>=0.4.1 with process discovery "
+            "(tlslibhunter.discovery); run: pip install -U 'tlsLibHunter>=0.4.1', or pass a "
             "saved profile with --profile") from exc
     return engine
 
 
-def discover_profile(serial: Optional[str], target_package: str, duration: float) -> CaptureProfile:
-    """Sample the device for *duration* seconds and return the discovered profile."""
-    return profile_from_dict(discover_profile_document(serial, target_package, duration))
+def discover_profile(serial: Optional[str], target_package: str, duration: float, *,
+                     baseline: float = 0.0, on_phase: Optional[Callable[[str], None]] = None,
+                     sleep: Optional[Callable] = None, probe: object = None) -> CaptureProfile:
+    """Sample the device for *duration* seconds and return the discovered profile.
+
+    With *baseline* > 0 the app is first sampled idle; sockets new afterwards rank first.
+    *on_phase* gets ``"baseline"`` / ``"interact"``; *probe* is a tlsLibHunter ``ProbeResult``.
+    """
+    return profile_from_dict(discover_profile_document(
+        serial, target_package, duration, baseline=baseline, on_phase=on_phase, sleep=sleep,
+        probe=probe))
 
 
-def discover_profile_document(serial: Optional[str], target_package: str,
-                              duration: float) -> dict:
+def discover_profile_document(serial: Optional[str], target_package: str, duration: float, *,
+                              baseline: float = 0.0,
+                              on_phase: Optional[Callable[[str], None]] = None,
+                              sleep: Optional[Callable] = None, probe: object = None) -> dict:
     """Like :func:`discover_profile`, but the raw ``tlslibhunter.profile/1`` dict.
 
     The document keeps the fields friTap's view drops (``evidence``, ``uid``, ...) so it can be
     saved as a ``--profile`` file. It is validated with :func:`profile_from_dict` first.
     """
     engine = _import_discovery()
+    options = _discover_options(baseline=baseline, on_phase=on_phase, sleep=sleep, probe=probe)
     try:
         runner = engine.make_adb_runner(serial)
-        found = engine.discover(runner, target_package, duration, DISCOVERY_SAMPLE_INTERVAL)
+        found = engine.discover(runner, target_package, duration, DISCOVERY_SAMPLE_INTERVAL,
+                                **options)
         data = found.to_dict()
     except (OSError, ValueError):
         raise
@@ -187,6 +227,38 @@ def discover_profile_document(serial: Optional[str], target_package: str,
             f"process discovery failed: {type(exc).__name__}: {untrusted_excerpt(exc)}") from exc
     profile_from_dict(data)
     return data
+
+
+def _discover_options(*, baseline: float, on_phase, sleep, probe) -> dict:
+    """``engine.discover`` keywords that differ from its defaults (older engines lack them)."""
+    options = {"on_phase": on_phase, "sleep": sleep, "probe": probe}
+    options = {name: value for name, value in options.items() if value is not None}
+    if baseline and baseline > 0:
+        options["baseline"] = float(baseline)
+    return options
+
+
+def filter_profile_document(doc: dict, keep_processes: Iterable[str]) -> dict:
+    """A deep copy of *doc* keeping only the candidates whose process is in *keep_processes*.
+
+    The target's main process is always kept and shared system candidates stay as they are
+    (they are only reported). ``gate_packages`` and ``process_patterns`` are recomputed from
+    the remaining attributable candidates, target package first; shared-only packages are
+    never gated.
+    """
+    result = copy.deepcopy(doc)
+    target = result.get("target_package")
+    keep = {*keep_processes, target}
+    result["candidates"] = [cand for cand in result.get("candidates") or ()
+                            if _is_shared_dict(cand) or cand.get("process") in keep]
+    attributable = [cand for cand in result["candidates"] if not _is_shared_dict(cand)]
+    result["gate_packages"] = _unique([target, *(cand.get("package") for cand in attributable)])
+    result["process_patterns"] = _unique(cand.get("process") for cand in attributable)
+    return result
+
+
+def _is_shared_dict(cand: dict) -> bool:
+    return cand.get("role") == ROLE_SHARED_SYSTEM
 
 
 def shared_only_packages(profile: CaptureProfile) -> set:

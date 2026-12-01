@@ -30,6 +30,8 @@ if TEXTUAL_AVAILABLE:
     from friTap.flow.replay_rows import iter_replay_rows
 
     from ..capture_controller import CaptureController
+    from ..discovery_guidance import spawn_target_package
+    from ..discovery_texts import BINDING_LABEL as DISCOVERY_BINDING_LABEL
     from ..modals.device_modal import DeviceSelectModal
     from ..modals.help_modal import HelpScreen
     from ..modals.process_modal import ProcessSelectModal
@@ -75,6 +77,7 @@ if TEXTUAL_AVAILABLE:
             Binding("1", "findings_quick_critical", "Critical", show=False),
             Binding("r", "restart_wizard", "Restart Wizard", show=False),
             Binding("R", "report_digest", "Report", show=False),
+            Binding("D", "find_tls_processes", DISCOVERY_BINDING_LABEL, show=True),
         ]
 
         def __init__(
@@ -592,13 +595,19 @@ if TEXTUAL_AVAILABLE:
         # Process attach / spawn
         # ----------------------------------------------------------
 
-        def _apply_target(self, display_name: str, frida_target: str, is_spawn: bool) -> None:
-            """Apply target selection to state and update UI widgets."""
+        def _apply_target(
+            self, display_name: str, frida_target: str, is_spawn: bool, package: str = "",
+        ) -> None:
+            """Apply target selection to state and update UI widgets.
+
+            ``package`` is the target's Android package when known (process discovery).
+            """
             state = self._get_state()
             mode = "spawn" if is_spawn else "attach"
             mode_tag = mode.upper()
 
             state.target = frida_target
+            state.target_package = package
             state.target_display = display_name
             state.spawn = is_spawn
             self._get_status_bar().update_target(display_name, mode_tag)
@@ -626,19 +635,19 @@ if TEXTUAL_AVAILABLE:
 
             state = self._get_state()
 
+            modal = ProcessSelectModal(
+                device_id=state.device_id,
+                device_type=state.device_type,
+            )
+
             def _on_result(result) -> None:
                 if result is None:
                     return
                 display_name, frida_target, is_pid = result
-                self._apply_target(display_name, frida_target, is_spawn=False)
+                self._apply_target(display_name, frida_target, is_spawn=False,
+                                   package=modal.selected_identifier)
 
-            self.app.push_screen(
-                ProcessSelectModal(
-                    device_id=state.device_id,
-                    device_type=state.device_type,
-                ),
-                callback=_on_result,
-            )
+            self.app.push_screen(modal, callback=_on_result)
 
         def action_spawn(self) -> None:
             """Open the spawn input modal."""
@@ -650,7 +659,8 @@ if TEXTUAL_AVAILABLE:
             def _on_result(target: Optional[str]) -> None:
                 if target is None:
                     return
-                self._apply_target(target, target, is_spawn=True)
+                self._apply_target(target, target, is_spawn=True,
+                                   package=spawn_target_package(target))
 
             state = self._get_state()
             self.app.push_screen(
@@ -899,3 +909,26 @@ if TEXTUAL_AVAILABLE:
         def action_show_help(self) -> None:
             """Show the help overlay."""
             self.app.push_screen(HelpScreen())
+
+        # ----------------------------------------------------------
+        # Android process discovery
+        # ----------------------------------------------------------
+
+        def check_action(self, action: str, parameters: tuple) -> bool | None:
+            """Show ``D`` in the footer only when discovery fits the target.
+
+            When hidden, the app-level ``D`` binding still runs the action, which
+            then explains why discovery is not available.
+            """
+            if action == "find_tls_processes":
+                try:
+                    return self._capture.discovery_action_available()
+                except Exception:
+                    return False
+            return True
+
+        def action_find_tls_processes(self) -> None:
+            """``D``: find the processes that carry an Android app's TLS."""
+            if self._wizard_guard():
+                return
+            self._capture.request_discovery()

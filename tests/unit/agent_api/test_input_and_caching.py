@@ -107,7 +107,7 @@ def test_registry_call_json_matches_call():
 def test_mcp_result_with_non_json_type_serializes():
     pytest.importorskip("mcp")
     result = call_tool_result(_path_registry(), ToolContext(), "where", {})
-    assert not result.isError
+    assert not result.is_error
     assert json.loads(result.content[0].text) == {"path": "/x/y", "n": [1, 2]}
 
 

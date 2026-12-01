@@ -135,6 +135,8 @@ class SessionLifecycleMixin:
                 self._deferred_detach_reason = None
             if deferred_reason is not None:
                 self._finish_deferred_detach(deferred_reason, succeeded)
+        if succeeded:
+            self._on_capture_started()
 
     def _claim_detach_classification(self, reason) -> str:
         """The phase a detach arrived in; during a resume, record *reason* for start_capture."""
@@ -229,6 +231,7 @@ class SessionLifecycleMixin:
             hint = f"{remote_hint} {hint}"
             self._remote_limit_hint_reported = True
         self.logger.error("%s %s", message, hint)
+        self._log_early_exit_discovery_pointer()
         try:
             from ..output.stdout_stream import note_runtime_error
             note_runtime_error("TargetDetachedBeforeCapture", message, hint)
@@ -297,6 +300,7 @@ class SessionLifecycleMixin:
         self._target_gone = True
         self._notify_session_detach()
         self.logger.info(f"Target process stopped: {reason}")
+        self._log_early_exit_discovery_pointer()
         self._log_session_end(reason)
         self.pcap_cleanup(self.full_capture,self.mobile,self.pcap_name)
         self.cleanup(self.live,self.socket_trace,self.full_capture,self.debug_output)

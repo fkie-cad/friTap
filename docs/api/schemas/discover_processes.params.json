@@ -2,6 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "baseline": {
+      "default": 0,
+      "description": "Idle seconds sampled first; sockets new afterwards rank first (keep the app idle, then use it).",
+      "maximum": 60,
+      "minimum": 0,
+      "type": "number"
+    },
     "device": {
       "description": "adb serial; 'usb' or omitted = adb's default device.",
       "minLength": 1,
@@ -20,6 +27,11 @@
       "minLength": 1,
       "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$",
       "type": "string"
+    },
+    "probe": {
+      "default": false,
+      "description": "Run tlsLibHunter's binder probe first (attaches Frida, launches the app) to find more delegate apps.",
+      "type": "boolean"
     },
     "write_profile": {
       "description": "Save the profile as this .json path under the sandbox root, for start_capture(profile=...).",

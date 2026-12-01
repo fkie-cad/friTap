@@ -20,6 +20,10 @@
 // plugin, so the bridge's own unprotected call that follows runs no Java code.
 //
 // The guard logic is pure (no frida globals at import time) so it is unit-testable.
+//
+// Upstream status (checked 2026-11-29): frida-java-bridge v7.1.0 lib/android.js
+// ensurePluginLoaded still lacks exceptions: 'propagate'
+// (https://github.com/frida-packages/frida-java-bridge/blob/v7.1.0/lib/android.js#L557).
 
 /** The ART symbol the bridge resolves to load the JVMTI plugin. */
 export const ENSURE_PLUGIN_LOADED_SYMBOL =

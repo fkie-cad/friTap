@@ -40,3 +40,16 @@ def split_keylog_path(base_path: str, protocol: str) -> str:
     else:
         new_tail = f"{root}.{protocol}{ext}"
     return os.path.join(head, new_tail) if head else new_tail
+
+
+#: Suffix of the keylog holding shared system processes' keys (--include-shared-delegates).
+SHARED_DELEGATE_KEYLOG_SUFFIX = ".shared"
+
+
+def shared_delegate_keylog_path(keylog_path: str) -> str:
+    """``<keylog>.shared``: where keys of shared system processes go, apart from the target's.
+
+    >>> shared_delegate_keylog_path("keys.log")
+    'keys.log.shared'
+    """
+    return f"{keylog_path}{SHARED_DELEGATE_KEYLOG_SUFFIX}"

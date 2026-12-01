@@ -148,3 +148,14 @@ test("matchesCronetHookerPlaintextRow: Cronet and libsignal_jni, not Flutter or 
         assert.equal(matchesCronetHookerPlaintextRow(name), false, name);
     }
 });
+
+test("Cronet (QUICHE) row needs the literal libquiche prefix", () => {
+    const quiche = rowPattern("Cronet (QUICHE)");
+    for (const name of ["libquiche.so", "libquiche_android.so", "/data/app/x/lib/arm64/libquiche_jni.so"]) {
+        assert.ok(quiche.test(name), `${name} should match the Cronet (QUICHE) row`);
+    }
+    // The old /.*lib*quiche*.*\.so/ read "li" + "b*" and "quich" + "e*" and matched these:
+    for (const name of ["liquich.so", "libquichx.so"]) {
+        assert.ok(!quiche.test(name), `${name} must not match the Cronet (QUICHE) row`);
+    }
+});

@@ -632,6 +632,7 @@ class OutputsMixin:
             return
         self._output_handlers_closed = True
         self._emit_detach_report()
+        self._emit_discovery_hint()
         for handler in self._output_handlers:
             try:
                 handler.close()

@@ -18,6 +18,7 @@ try:
 except ImportError:
     TEXTUAL_AVAILABLE = False
 
+from friTap.tui.discovery_texts import HELP_LINE as DISCOVERY_HELP_LINE
 from friTap.tui.themes import c
 
 
@@ -44,6 +45,7 @@ def _build_help_text() -> str:
 
 [bold {c('text-muted')}]=== Setup ===[/]
   [bold {c('accent')}]i[/]         Install & start frida-server
+  [bold {c('accent')}]D[/]         {DISCOVERY_HELP_LINE}
 
 [bold {c('text-muted')}]=== Options ===[/]
   [bold {c('accent')}]v[/]         Toggle verbose mode

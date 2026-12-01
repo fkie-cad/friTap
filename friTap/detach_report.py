@@ -15,7 +15,9 @@ only function that touches a logger.
 from __future__ import annotations
 
 import logging
-from typing import Any, List, Optional
+from typing import Any, Iterable, List, Optional, Tuple
+
+from .text_safety import visible_controls
 
 NO_REPORT_MESSAGE = "Agent detach: agent returned no detach report"
 REPEAT_MESSAGE = "Agent detach: already ran (repeat call, no new report)"
@@ -138,3 +140,28 @@ def log_detach_report(logger: logging.Logger, report: Optional[dict]) -> None:
             logger.debug(line)
     for line in failed_step_lines(report):
         logger.warning(line)
+
+
+def _origin_label(origin: Optional[dict]) -> str:
+    """``<process> (<role>, pid <pid>)`` for a process_origin dict; ``?`` for unknown parts."""
+    origin = origin if isinstance(origin, dict) else {}
+    process = visible_controls(origin.get("process") or "?")
+    role = visible_controls(origin.get("role") or "?")
+    return f"{process} ({role}, pid {origin.get('pid', '?')})"
+
+
+def child_report_line(origin: Optional[dict], report: Optional[dict]) -> str:
+    """``Child agent detach: <process> (<role>, pid N): ok/total steps ok``."""
+    label = _origin_label(origin)
+    if not isinstance(report, dict):
+        return f"Child agent detach: {label}: no detach report"
+    steps = _steps(report)
+    ok = sum(1 for step in steps if step.get("ok"))
+    return f"Child agent detach: {label}: {ok}/{len(steps)} steps ok"
+
+
+def log_child_detach_reports(logger: logging.Logger,
+                             entries: Iterable[Tuple[Optional[dict], Optional[dict]]]) -> None:
+    """Log one INFO line per ``(process_origin, report)`` child entry."""
+    for origin, report in entries:
+        logger.info(child_report_line(origin, report))

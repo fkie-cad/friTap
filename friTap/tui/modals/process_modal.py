@@ -56,6 +56,9 @@ if TEXTUAL_AVAILABLE:
             self._process_map: dict[int, tuple[str, str, str, str]] = {}
             self._frontmost_identifier: str = ""
             self._device = None
+            # Android package of the picked entry ("" when unknown); read by the
+            # dismiss callbacks, the dismissed tuple stays unchanged.
+            self.selected_identifier: str = ""
 
         def compose(self) -> ComposeResult:
             with Vertical(id="modal-container"):
@@ -287,6 +290,8 @@ if TEXTUAL_AVAILABLE:
                 highlighted = option_list.highlighted
                 if highlighted is not None and highlighted in self._process_map:
                     pid, name, identifier, kind = self._process_map[highlighted]
+                    from friTap.tui.discovery_guidance import selected_identifier
+                    self.selected_identifier = selected_identifier(identifier, name)
                     if pid != "\u2014":
                         # Running process/app — use PID for Frida, display name for UI
                         self.dismiss((name, pid, True))

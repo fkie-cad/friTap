@@ -13,6 +13,9 @@
  * when they install; `releaseAgentHooks()` runs them (best-effort, isolated)
  * before `Interceptor.detachAll()`. Kept generic (it imports only util/log) so the
  * shared agent core never needs to know which protocol installed a Java hook.
+ *
+ * Upstream status: https://github.com/frida-packages/frida-java-bridge/pull/415
+ * (unmerged as of 2026-11-29).
  */
 
 import { devlog } from "../util/log.js";

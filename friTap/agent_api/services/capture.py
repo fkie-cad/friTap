@@ -58,6 +58,7 @@ def request_from_params(params: dict[str, Any]) -> CaptureRequest:
         anti_root=params.get("anti_root", False),
         profile=params.get("profile"),
         also_packages=tuple(dict.fromkeys(params.get("also_package") or ())),
+        include_shared_delegates=bool(params.get("include_shared_delegates", False)),
     )
 
 

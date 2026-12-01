@@ -133,10 +133,26 @@ mismatch into a startup error.
      respawn hooked, attaches late to survivors, never hooks `shared_system`
      processes. `--discover` needs tlsLibHunter with discovery support:
      `fritap -m -s --profile profile.json -k keys.log com.example.app`.
+     Recommended one-shot (keep the app idle 5 s, then use it when told):
+     `fritap -m <S> --discover 30 --discover-baseline 5 -k keys.log -s com.example.app`.
+     Add `--discover-probe` to find delegates through the binder calls; check
+     the summary for `discovery incomplete: <code>` lines (e.g. `no_root`).
      Agent API: `fritap q discover_processes --package com.example.app
-     --device emulator-5556 --write-profile profile.json` (candidates with
-     `role`; device strings under `untrusted`), then `start_capture` with
+     --device emulator-5556 --baseline 5 --write-profile profile.json`
+     (candidates with `role`, `gaps`; device strings under `untrusted`;
+     `--probe` adds the binder probe), then `start_capture` with
      `"profile": "profile.json"` or `"also_package": ["com.example.delegate"]`.
+   - `--include-shared-delegates` (with `--profile`/`--discover`): also
+     attach running `shared_system` processes (GMS, Play Store). Never gated
+     or force-stopped; their keys go only to `<keylog>.shared` (needs `-k`)
+     and are **not attributable** to the app. Agent API:
+     `"include_shared_delegates": true` with `profile`, server started with
+     `--allow-shared-delegates`.
+   - **No keys / app exits right away**: friTap then prints a `[Hint]` with
+     the discovery commands (after 30 s without keys also a live one-liner).
+     If `capture_status` / `stop_capture` returns a `hints` entry with code
+     `no_keys` or `target_exited_early`, run `discover_processes` (its
+     `next_tool`) with `write_profile`, then `start_capture` with `profile`.
    - Flutter, Cronet, Chrome/WebView and other stripped or statically linked
      BoringSSL builds are matched by built-in patterns. When those miss for a
      new app version, supply `--patterns` / `--offsets` / `--force-scan`

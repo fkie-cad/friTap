@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 import frida
 import pytest
 
+from friTap.backends import frida_backend
 from friTap.backends import frida_chunked_loader as loader
 from friTap.backends.base import (
     BackendInvalidArgumentError,
@@ -360,6 +361,19 @@ def test_is_loader_reply_only_matches_marker_sends():
 # Backend routing
 # ----------------------------------------------------------------------
 
+@pytest.fixture(autouse=True)
+def server_version(monkeypatch):
+    """The version the remote-server probe reports; None (unknown) by default."""
+    reported = {"version": None, "probes": 0}
+
+    def fake_probe(session):
+        reported["probes"] += 1
+        return reported["version"]
+
+    monkeypatch.setattr(frida_backend, "probe_agent_frida_version", fake_probe)
+    return reported
+
+
 def attached_session(backend, device_type):
     device = MagicMock()
     device.type = device_type
@@ -428,9 +442,116 @@ def test_chunked_load_errors_are_mapped_by_the_backend():
         backend.create_script(session, big_package())
 
 
+@pytest.mark.parametrize("version", ["17.24.0", "17.24.3", "16.7.19"])
+def test_remote_server_with_message_limit_is_chunk_loaded(version, server_version, monkeypatch):
+    server_version["version"] = version
+    backend = FridaBackend()
+    session = attached_session(backend, "remote")
+    monkeypatch.setattr(ChunkedLoadScript, "create", MagicMock())
+    backend.create_script(session, big_package())
+    ChunkedLoadScript.create.assert_called_once()
+    session.create_script.assert_not_called()
+
+
+@pytest.mark.parametrize("version", ["17.25.0", "17.28.1", "17.28.1-dev", "18.0.0"])
+def test_fixed_remote_server_loads_large_script_directly(version, server_version, monkeypatch):
+    server_version["version"] = version
+    backend = FridaBackend()
+    session = attached_session(backend, "remote")
+    monkeypatch.setattr(ChunkedLoadScript, "create", MagicMock())
+    source = big_package()
+    backend.create_script(session, source, runtime="v8")
+    session.create_script.assert_called_once_with(source, runtime="v8")
+    ChunkedLoadScript.create.assert_not_called()
+
+
+@pytest.mark.parametrize("version", [None, "", "garbage", "17.25"])
+def test_unknown_remote_server_version_stays_chunked(version, server_version, monkeypatch):
+    server_version["version"] = version
+    backend = FridaBackend()
+    session = attached_session(backend, "remote")
+    monkeypatch.setattr(ChunkedLoadScript, "create", MagicMock())
+    backend.create_script(session, big_package())
+    ChunkedLoadScript.create.assert_called_once()
+
+
+def test_server_version_is_probed_once_per_session(server_version, monkeypatch):
+    server_version["version"] = "17.28.1"
+    backend = FridaBackend()
+    session = attached_session(backend, "remote")
+    backend.create_script(session, big_package())
+    backend.create_script(session, big_package())
+    assert server_version["probes"] == 1
+
+
+@pytest.mark.parametrize("device_type", ["local", "usb", "remote"])
+def test_no_probe_when_chunking_is_irrelevant(device_type, server_version):
+    backend = FridaBackend()
+    session = attached_session(backend, device_type)
+    backend.create_script(session, "send('small');" if device_type == "remote" else big_package())
+    assert server_version["probes"] == 0
+
+
+def test_chunk_decision_is_logged_at_debug(server_version):
+    backend = FridaBackend()
+    backend._logger = MagicMock()
+    session = attached_session(backend, "remote")
+    server_version["version"] = "17.25.0"
+    assert backend._should_chunk_load(session, big_package()) is False
+    assert "directly" in backend._logger.debug.call_args[0][0]
+
+
 def test_backend_load_script_maps_chunked_timeout():
     backend = FridaBackend()
     boot = FakeBootstrap(silent_op="commit")
     script = ChunkedLoadScript.create(FakeSession(boot), big_package(), commit_timeout=0.05)
     with pytest.raises(BackendTimedOutError):
         backend.load_script(script)
+
+
+
+# ----------------------------------------------------------------------
+# Remote frida-server version probe (the real one, against fakes)
+# ----------------------------------------------------------------------
+
+# Captured at import, before the autouse fixture replaces it.
+REAL_PROBE = frida_backend.probe_agent_frida_version
+
+
+class FakeProbeScript:
+    def __init__(self, version=None, fail_load=False):
+        self.fail_load = fail_load
+        self.unloaded = False
+        self.exports_sync = MagicMock()
+        self.exports_sync.frida_version.return_value = version
+
+    def load(self):
+        if self.fail_load:
+            raise frida.TransportError("connection is closed")
+
+    def unload(self):
+        self.unloaded = True
+
+
+def test_probe_returns_agent_frida_version_and_unloads():
+    script = FakeProbeScript("17.24.3")
+    session = MagicMock()
+    session.create_script.return_value = script
+    assert REAL_PROBE(session) == "17.24.3"
+    assert script.unloaded
+    source = session.create_script.call_args[0][0]
+    assert "Frida.version" in source and len(source.encode()) < 1024
+
+
+@pytest.mark.parametrize("script", [FakeProbeScript(fail_load=True), FakeProbeScript(version=42)])
+def test_probe_failure_or_odd_reply_gives_none(script):
+    session = MagicMock()
+    session.create_script.return_value = script
+    assert REAL_PROBE(session) is None
+    assert script.unloaded
+
+
+def test_probe_create_failure_gives_none():
+    session = MagicMock()
+    session.create_script.side_effect = frida.InvalidOperationError("session is gone")
+    assert REAL_PROBE(session) is None

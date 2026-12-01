@@ -115,6 +115,7 @@ context-sensitive — some apply only in the flow list or detail view.
 | `Esc` | Stop / close / go back |
 | `c` | Clear console |
 | `i` | Install frida-server |
+| `D` | Find the processes that carry an Android app's TLS ([process discovery](../advanced/process-discovery.md#in-the-tui)) |
 | `v` | Toggle verbose |
 | `e` | Toggle experimental |
 | `p` | Select protocol |

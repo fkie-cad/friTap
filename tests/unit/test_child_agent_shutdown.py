@@ -380,3 +380,121 @@ def test_wedged_child_unloads_share_the_main_unload_bound(monkeypatch):
     finally:
         release.set()
 
+
+
+# --- process_origin on ScriptLoadedEvent / InstrumentEvent ------------------
+
+def _capture_events(obj, *event_types):
+    captured = []
+    for event_type in event_types:
+        obj._event_bus.subscribe(event_type, captured.append)
+    return captured
+
+
+def test_instrument_events_carry_the_main_and_child_origin():
+    from friTap.events import MAIN_PROCESS_ROLE, InstrumentEvent, ScriptLoadedEvent
+    obj = _make_logger([_FakeScript("main"), _FakeScript("child")])
+    obj.pid = 1000
+    events = _capture_events(obj, ScriptLoadedEvent, InstrumentEvent)
+
+    obj.instrument(obj.process, None)
+    obj.set_process_origin(CHILD_PID, "test_app:remote", "delegate")
+    _instrument_child(obj, MagicMock(name="child-session"))
+
+    main_loaded, main_instr, child_loaded, child_instr = events
+    main_origin = {"pid": 1000, "process": "test_app", "role": MAIN_PROCESS_ROLE}
+    assert main_loaded.process_origin == main_origin == main_instr.process_origin
+    assert main_instr.process_id == "1000"
+    child_origin = {"pid": CHILD_PID, "process": "test_app:remote", "role": "delegate"}
+    assert child_loaded.process_origin == child_origin == child_instr.process_origin
+    assert child_instr.process_id == str(CHILD_PID)
+
+
+def test_instrument_origin_falls_back_to_the_main_target_without_a_script():
+    from friTap.events import MAIN_PROCESS_ROLE
+    obj = _make_logger([])
+    obj.pid = 77
+    assert obj._instrument_origin(None, True) == {
+        "pid": 77, "process": "test_app", "role": MAIN_PROCESS_ROLE}
+    assert obj._instrument_origin(None, False) is None
+
+
+# --- child detach reports ----------------------------------------------------
+
+def _shut_down_with_child(main_report_source, child_role="delegate"):
+    main = _FakeScript("main", main_report_source)
+    child = _FakeScript("child", lambda: CHILD_REPORT)
+    obj = _make_logger([main, child])
+    obj.instrument(obj.process, None)
+    obj.set_process_origin(CHILD_PID, "test_app:remote", child_role)
+    _instrument_child(obj, MagicMock(name="child-session"))
+    return obj
+
+
+def test_child_report_is_stored_on_its_record():
+    obj = _shut_down_with_child(lambda: MAIN_REPORT)
+    obj._detach_child_agents_gracefully(1)
+    [record] = obj._child_agents
+    assert record.detach_report == CHILD_REPORT
+    assert obj._child_detach_report_entries() == [
+        ({"pid": CHILD_PID, "process": "test_app:remote", "role": "delegate"}, CHILD_REPORT)]
+
+
+def test_child_report_survives_the_child_unload_and_is_emitted_with_its_origin():
+    from friTap.events import DetachReportEvent
+    obj = _shut_down_with_child(lambda: MAIN_REPORT)
+    obj._detach_all_agents_gracefully(1)
+    obj._start_child_unloads()  # clears _child_agents before outputs close
+    events = _capture_events(obj, DetachReportEvent)
+
+    obj._emit_detach_report()
+
+    main_event, child_event = events
+    assert main_event.report == MAIN_REPORT and main_event.process_origin is None
+    assert child_event.report == CHILD_REPORT
+    assert child_event.process_origin == {
+        "pid": CHILD_PID, "process": "test_app:remote", "role": "delegate"}
+
+
+def test_non_dict_child_report_is_not_kept():
+    obj = _make_logger([_FakeScript("main"), _FakeScript("child", lambda: None)])
+    obj.instrument(obj.process, None)
+    _instrument_child(obj, MagicMock(name="child-session"))
+    obj._detach_child_agents_gracefully(1)
+    assert obj._child_agents[0].detach_report is None
+    assert obj._child_detach_report_entries() == []
+
+
+def test_child_origin_defaults_to_the_child_role_when_unregistered():
+    obj = _make_logger([_FakeScript("main"), _FakeScript("child", lambda: CHILD_REPORT)])
+    obj.instrument(obj.process, None)
+    _instrument_child(obj, MagicMock(name="child-session"))
+    with obj._process_origins_lock:
+        obj._process_origins.pop(CHILD_PID, None)
+    obj._detach_child_agents_gracefully(1)
+    [(origin, _report)] = obj._child_detach_report_entries()
+    assert origin == {"pid": CHILD_PID, "process": None, "role": SSL_Logger.DEFAULT_CHILD_ROLE}
+
+
+def test_cli_renders_child_lines_when_the_main_target_is_gone():
+    obj = _shut_down_with_child(lambda: MAIN_REPORT)
+    obj._target_gone = True
+    obj.logger = MagicMock()
+
+    obj._detach_agent_gracefully()
+
+    assert obj._graceful_detach_outcome == SSL_Logger.GRACEFUL_SKIPPED
+    obj.logger.info.assert_any_call(
+        f"Child agent detach: test_app:remote (delegate, pid {CHILD_PID}): 1/1 steps ok")
+
+
+def test_cli_keeps_child_lines_at_debug_when_the_main_report_is_ok():
+    obj = _shut_down_with_child(lambda: MAIN_REPORT)
+    obj.logger = MagicMock()
+
+    obj._detach_agent_gracefully()
+
+    infos = [call.args[0] for call in obj.logger.info.call_args_list]
+    assert not any(line.startswith("Child agent detach") for line in infos)
+    obj.logger.debug.assert_any_call(
+        "child pid %s: %s", CHILD_PID, "Agent detach: 1/1 steps ok, 0 failed, total 9 ms")

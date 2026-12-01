@@ -67,12 +67,19 @@ class AppState:
     encapsulated_protocols: dict = field(default_factory=lambda: {"ohttp": True})
     quic_capture_mode: str = "stream"  # "stream" or "app-api"
 
+    # Android process discovery: the target's package (when known), a discovery
+    # profile (--profile) and extra spawn-gated packages (--also-package).
+    target_package: str = ""
+    profile_path: str = ""
+    also_packages: list = field(default_factory=list)
+
     # Runtime
     session: Optional[object] = None
     event_bus: Optional["EventBus"] = None
 
 
 if TEXTUAL_AVAILABLE:
+    from .discovery_texts import BINDING_LABEL as DISCOVERY_BINDING_LABEL
     from .modals.quit_modal import QuitConfirmModal
     from .screens.main_screen import MainScreen
     from .themes import FRITAP_DARK, FRITAP_LIGHT, c, register_fritap_themes, set_theme
@@ -109,6 +116,8 @@ if TEXTUAL_AVAILABLE:
             Binding("w", "save_tap", "Save .tap", show=False),
             Binding("o", "open_pcap", "Open PCAP", show=False),
             Binding("r", "restart_wizard", "Restart Wizard", show=False),
+            # Fallback for MainScreen's D when its footer entry is hidden: explains why.
+            Binding("D", "find_tls_processes", DISCOVERY_BINDING_LABEL, show=False),
         ]
 
         _THEME_CONFIG_PATH = Path(platformdirs.user_config_dir("friTap")) / "tui_prefs.json"
@@ -289,6 +298,9 @@ if TEXTUAL_AVAILABLE:
 
         def action_open_pcap(self) -> None:
             self._delegate("action_open_pcap")
+
+        def action_find_tls_processes(self) -> None:
+            self._delegate("action_find_tls_processes")
 
         def action_restart_wizard(self) -> None:
             self._delegate("action_restart_wizard")

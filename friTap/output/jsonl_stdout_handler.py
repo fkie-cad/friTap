@@ -45,11 +45,14 @@ if TYPE_CHECKING:
 _TYPE_NAMES = {
     "KeylogEvent": "keylog",
     "DatalogEvent": "data",
+    "SharedDelegateKeylogEvent": "shared_delegate_keylog",
+    "SharedDelegateDatalogEvent": "shared_delegate_data",
     "SessionEvent": "session",
     "LibraryDetectedEvent": "library",
     "ErrorEvent": "error",
     "ConsoleEvent": "console",
     "DetachEvent": "detach",
+    "HintEvent": "hint",
 }
 
 _CAMEL_BOUNDARY = re.compile(r"(?<!^)(?=[A-Z])")

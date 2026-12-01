@@ -43,6 +43,13 @@
     "duration_s": {
       "type": "integer"
     },
+    "gaps": {
+      "description": "What discovery could not see (code: no_root, fd_visibility_incomplete, maps_unavailable, socket_table_unavailable, foreground_unavailable; untrusted.detail).",
+      "items": {
+        "type": "object"
+      },
+      "type": "array"
+    },
     "package": {
       "type": "string"
     },

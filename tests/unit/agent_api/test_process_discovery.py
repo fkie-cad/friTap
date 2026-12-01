@@ -11,6 +11,7 @@ from friTap import android_discovery
 from friTap.agent_api import ToolContext, ToolError, tools_capture
 from friTap.agent_api.capture.manager import SessionManager
 from friTap.agent_api.capture.runner import CaptureRequest, build_argv, validate_request
+from friTap.agent_api.context import CallCancelled, CallControl
 from friTap.agent_api.registry import Registry
 from friTap.agent_api.services import capture as capture_service
 from friTap.agent_api.services import process_discovery
@@ -52,13 +53,19 @@ def ctx(root):
     return ToolContext(root=root)
 
 
+fake_discovery_options: list = []
+
+
 @pytest.fixture
 def fake_discovery(monkeypatch):
     calls = []
 
-    def discover(serial, package, duration):
+    def discover(serial, package, duration, **options):
         calls.append((serial, package, duration))
+        fake_discovery_options.append(options)
         return json.loads(json.dumps(PROFILE))
+
+    fake_discovery_options.clear()
 
     monkeypatch.setattr(android_discovery, "discover_profile_document", discover)
     return calls
@@ -147,7 +154,7 @@ def test_discover_processes_bad_params(registry, ctx, fake_discovery, params):
 
 
 def test_discover_processes_unavailable_envelope(registry, ctx, monkeypatch):
-    def unavailable(*_args):
+    def unavailable(*_args, **_kwargs):
         raise android_discovery.DiscoveryUnavailableError("no tlslibhunter.discovery")
 
     monkeypatch.setattr(android_discovery, "discover_profile_document", unavailable)
@@ -159,7 +166,7 @@ def test_discover_processes_unavailable_envelope(registry, ctx, monkeypatch):
 
 
 def test_discover_processes_failure_envelope(registry, ctx, monkeypatch):
-    def failed(*_args):
+    def failed(*_args, **_kwargs):
         raise android_discovery.DiscoveryFailedError("su: not found")
 
     monkeypatch.setattr(android_discovery, "discover_profile_document", failed)
@@ -183,6 +190,61 @@ def test_discover_profile_document_returns_raw_validated_dict(monkeypatch):
                                  "discover": staticmethod(lambda *a: Found())})
     monkeypatch.setattr(android_discovery, "_import_discovery", lambda: engine)
     assert android_discovery.discover_profile_document("S", TARGET, 3) is PROFILE
+
+
+def test_discover_processes_passes_baseline_and_no_probe_by_default(registry, ctx,
+                                                                     fake_discovery):
+    registry.call("discover_processes", {"package": TARGET, "baseline": 5}, context=ctx)
+    [options] = fake_discovery_options
+    assert {k: options[k] for k in ("baseline", "probe")} == {"baseline": 5, "probe": None}
+    # Cooperative hooks (progress + cancellation) are always wired in.
+    assert callable(options["sleep"]) and callable(options["on_phase"])
+
+
+def test_discover_processes_runs_probe_and_passes_result(registry, ctx, fake_discovery,
+                                                         monkeypatch):
+    from friTap import android_discovery_probe
+    probe_calls = []
+
+    def fake_probe(device, package, duration, *, serial=None, sleep=None):
+        assert callable(sleep)
+        probe_calls.append((device, package, duration, serial))
+        return "PROBE"
+
+    monkeypatch.setattr(android_discovery_probe, "run_discovery_probe", fake_probe)
+    registry.call("discover_processes", {"package": TARGET, "probe": True,
+                                         "device": "emulator-5556"}, context=ctx)
+    assert probe_calls == [(None, TARGET, process_discovery.DEFAULT_DISCOVERY_S, "emulator-5556")]
+    assert fake_discovery_options[0]["probe"] == "PROBE"
+
+
+def test_probe_unavailable_is_missing_dependency(registry, ctx, fake_discovery, monkeypatch):
+    from friTap import android_discovery_probe
+
+    def unavailable(*_args, **_kwargs):
+        raise android_discovery.DiscoveryUnavailableError("no probe")
+
+    monkeypatch.setattr(android_discovery_probe, "run_discovery_probe", unavailable)
+    with pytest.raises(ToolError) as info:
+        registry.call("discover_processes", {"package": TARGET, "probe": True}, context=ctx)
+    assert info.value.error_type == "missing_dependency"
+
+
+@pytest.mark.parametrize("baseline", [-1, process_discovery.MAX_BASELINE_S + 1])
+def test_discover_processes_rejects_bad_baseline(registry, ctx, fake_discovery, baseline):
+    with pytest.raises(ToolError) as info:
+        registry.call("discover_processes", {"package": TARGET, "baseline": baseline},
+                      context=ctx)
+    assert info.value.error_type == "bad_param"
+
+
+def test_discover_processes_reports_gaps_escaped(registry, ctx, monkeypatch):
+    gaps = [{"code": "no_root", "detail": "su missing\x1b[31m"}]
+    monkeypatch.setattr(android_discovery, "discover_profile_document",
+                        lambda *a, **k: {**json.loads(json.dumps(PROFILE)), "gaps": gaps})
+    doc = registry.call("discover_processes", {"package": TARGET}, context=ctx)
+    assert doc["gaps"][0]["code"] == "no_root"
+    assert "\x1b" not in doc["gaps"][0]["untrusted"]["detail"]
 
 
 # ---------------------------------------------------------------------------
@@ -290,3 +352,117 @@ def test_manager_applies_allow_list_to_also_package(noop_manager, root):
         noop_manager.start(_request(also_package=[DELEGATE]), ctx)
     allowed = ToolContext(root=root, allow_targets=("com.google.*",))
     assert noop_manager.start(_request(also_package=[DELEGATE]), allowed).request.also_packages
+
+
+# ---------------------------------------------------------------------------
+# discover_processes: progress + cooperative cancellation (ToolContext.call)
+# ---------------------------------------------------------------------------
+
+class _InstantCall(CallControl):
+    """A CallControl whose waits return at once (no real sleeping in tests)."""
+
+    def wait(self, seconds):
+        return self.cancelled
+
+
+class _FakeEngine:
+    """tlsLibHunter's engine shape: phases, then ``samples`` sleeps of 2 s between snapshots."""
+
+    def __init__(self, samples=3):
+        self.samples = samples
+        self.slept = 0
+
+    def make_adb_runner(self, serial):
+        return None
+
+    def discover(self, runner, package, duration, interval, *, sleep, on_phase, **_options):
+        on_phase("interact")
+        for _ in range(self.samples):
+            sleep(interval)
+            self.slept += 1
+        engine = self
+
+        class Found:
+            def to_dict(self):
+                assert engine.slept == engine.samples
+                return json.loads(json.dumps(PROFILE))
+
+        return Found()
+
+
+@pytest.fixture
+def fake_engine(monkeypatch):
+    engine = _FakeEngine()
+    monkeypatch.setattr(android_discovery, "_import_discovery", lambda: engine)
+    return engine
+
+
+def _progress_ctx(root, *, cancel_after=None):
+    reports = []
+
+    def sink(done, total, message):
+        reports.append((done, total, message))
+        if cancel_after is not None and len(reports) >= cancel_after:
+            call.cancel()
+
+    call = _InstantCall(progress=sink)
+    return ToolContext(root=root, call=call), reports
+
+
+def test_discover_processes_reports_monotonic_progress(registry, root, fake_engine):
+    ctx, reports = _progress_ctx(root)
+    result = registry.call("discover_processes", {"package": TARGET, "duration_s": 6}, context=ctx)
+    assert result["total"] == 3
+    done = [report[0] for report in reports]
+    assert done == sorted(set(done)) and done[0] == 0 and done[-1] == 6
+    assert all(report[1] == 6 for report in reports)
+    assert reports[1][2] == "interact: 1/6 s"
+
+
+def test_discover_processes_cancel_between_samples(registry, root, fake_engine):
+    ctx, reports = _progress_ctx(root, cancel_after=2)
+    with pytest.raises(ToolError) as info:
+        registry.call("discover_processes", {"package": TARGET, "duration_s": 6}, context=ctx)
+    assert info.value.error_type == "cancelled"
+    assert fake_engine.slept < fake_engine.samples
+
+
+def test_discover_processes_cancelled_before_start(registry, root, fake_engine):
+    ctx, reports = _progress_ctx(root)
+    ctx.call.cancel()
+    with pytest.raises(ToolError) as info:
+        registry.call("discover_processes", {"package": TARGET}, context=ctx)
+    assert info.value.error_type == "cancelled" and fake_engine.slept == 0 and reports == []
+
+
+def test_cancel_during_probe_skips_discovery(registry, root, fake_discovery, monkeypatch):
+    from friTap import android_discovery_probe
+
+    def probe_swallowing_errors(device, package, duration, *, serial=None, sleep=None):
+        try:
+            sleep(duration)
+        except Exception:  # noqa: BLE001 - the real probe swallows every failure
+            return None
+        return "PROBE"
+
+    monkeypatch.setattr(android_discovery_probe, "run_discovery_probe", probe_swallowing_errors)
+    ctx, _ = _progress_ctx(root, cancel_after=1)
+    with pytest.raises(ToolError) as info:
+        registry.call("discover_processes", {"package": TARGET, "probe": True}, context=ctx)
+    assert info.value.error_type == "cancelled" and fake_discovery == []
+
+
+def test_discovery_clock_wakes_on_cancel_and_caps_progress(root):
+    ctx, reports = _progress_ctx(root)
+    clock = process_discovery.DiscoveryClock(ctx, total=2.0)
+    clock.sleep(1.5)
+    clock.sleep(3)  # past the planned total: progress stays capped at 2
+    assert [report[0] for report in reports] == [1.0, 1.5, 2.0]
+    ctx.call.cancel()
+    with pytest.raises(CallCancelled):
+        clock.sleep(10)
+
+
+def test_planned_seconds():
+    assert process_discovery.planned_seconds(15, 0, False) == 15
+    assert process_discovery.planned_seconds(15, 10, True) == 40

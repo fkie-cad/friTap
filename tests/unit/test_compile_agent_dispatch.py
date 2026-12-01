@@ -14,8 +14,8 @@ pytestmark = pytest.mark.skipif(os.name == "nt", reason="Unix build script")
 BRIDGE_INSTALL = "frida-pm install frida-objc-bridge frida-java-bridge"
 DEFAULT_FRIDA_BUILD = [
     BRIDGE_INSTALL,
-    "frida-compile agent/fritap_agent.ts -o friTap/fritap_agent.js",
-    "frida-compile agent/memory_scan_agent.ts -o friTap/fritap_memscan.js",
+    "frida-compile agent/fritap_agent.ts -o friTap/fritap_agent.js -S",
+    "frida-compile agent/memory_scan_agent.ts -o friTap/fritap_memscan.js -S",
 ]
 EBPF_BUILD = ["make -C agent_ebpf"]
 
@@ -82,15 +82,15 @@ def test_entry_out_override_ignores_target(run_build, args):
     )
     assert invocations == [
         BRIDGE_INSTALL,
-        "frida-compile agent/memory_scan_agent.ts -o friTap/custom.js",
+        "frida-compile agent/memory_scan_agent.ts -o friTap/custom.js -S",
     ]
 
 
 @pytest.mark.parametrize("env,expected_compile", [
     ({"ENTRY": "agent/memory_scan_agent.ts"},
-     "frida-compile agent/memory_scan_agent.ts -o friTap/fritap_agent.js"),
+     "frida-compile agent/memory_scan_agent.ts -o friTap/fritap_agent.js -S"),
     ({"OUT": "friTap/custom.js"},
-     "frida-compile agent/fritap_agent.ts -o friTap/custom.js"),
+     "frida-compile agent/fritap_agent.ts -o friTap/custom.js -S"),
 ])
 def test_single_override_with_ebpf_target_builds_frida(run_build, env, expected_compile):
     assert run_build(["ebpf"], **env) == [BRIDGE_INSTALL, expected_compile]

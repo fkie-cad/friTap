@@ -78,7 +78,7 @@ export function isLinkerNotifierHookBroken(): boolean {
 
 /** The one warning logged when Android TLS Java hooks are skipped because of the broken hook. */
 export const LINKER_NOTIFIER_JAVA_SKIP_WARNING =
-    "frida's linker hook (rtld_db_dlactivity) branches into unmapped memory in this 32-bit process: skipping Android TLS Java hooks, whose first Java.use() would load libopenjdkjvmti.so and freeze the app. Any library the app loads from now on may also crash it. This is a frida-gum bug on 32-bit ARM Android (present up to at least frida 17.27.4): the Thumb hook on rtld_db_dlactivity falls back to a NULL trampoline when SELinux denies patching the linker header cave. Capture 64-bit processes where possible.";
+    "frida's linker hook (rtld_db_dlactivity) branches into unmapped memory in this 32-bit process: skipping Android TLS Java hooks, whose first Java.use() would load libopenjdkjvmti.so and freeze the app. Any library the app loads from now on may also crash it. This is a frida-gum bug on 32-bit ARM Android (present up to at least frida 17.28.1): the Thumb hook on rtld_db_dlactivity falls back to a NULL trampoline when SELinux denies patching the linker header cave. Capture 64-bit processes where possible.";
 
 let javaGateVerdict: boolean | null = null;
 

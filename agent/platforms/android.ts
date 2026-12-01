@@ -271,7 +271,7 @@ export function load_android_hooking_agent() {
         // shipped arm64 fallback ssl_log_secret pattern hits exactly once.
         { platform: plattform_name, pattern: /.*libchrome\.so/, hookFn: (use_modern ? cronet_execute_modern : cronet_execute), library: "Cronet (Chrome)", libraryType: "boringssl", protocol: "tls" },
         { platform: plattform_name, pattern: /.*libwarp_mobile.*\.so/, hookFn: (use_modern ? cronet_execute_modern : cronet_execute), library: "Cronet (Warp Mobile)", libraryType: "boringssl", protocol: "tls" },
-        { platform: plattform_name, pattern: /.*lib*quiche*.*\.so/, hookFn: (use_modern ? cronet_execute_modern : cronet_execute), library: "Cronet (QUICHE)", libraryType: "boringssl", protocol: "tls" },
+        { platform: plattform_name, pattern: /.*libquiche.*\.so/, hookFn: (use_modern ? cronet_execute_modern : cronet_execute), library: "Cronet (QUICHE)", libraryType: "boringssl", protocol: "tls" },
         { platform: plattform_name, pattern: /.*librustls.*\.so/, hookFn: (use_modern ? rustls_execute_modern : rustls_execute), library: "Rustls", libraryType: "rustls", protocol: "tls" },
         fizzAndroidRow(),
         { platform: plattform_name, pattern: /.*libstartup.*\.so/, hookFn: metartc_execute, library: "metaRTC", protocol: "tls" },

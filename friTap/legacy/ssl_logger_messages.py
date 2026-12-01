@@ -118,8 +118,10 @@ class AgentMessagesMixin:
 
         Suppresses the misleading "No <PROTO> libraries were detected" exit hint for paths
         that emit no LibraryDetectedEvent (Java Secret-Chat/E2E hooks, the memory-scan engine).
+        A transport key also silences the process-discovery hint (DiscoveryHintMixin).
         """
         self._captured_any_secret = True
+        self._note_transport_key(event)
 
     _captured_any_data = False
 

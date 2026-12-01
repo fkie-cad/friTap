@@ -223,6 +223,7 @@ def _add_keylog_handlers(config, protocol_handler, protocol_registry, logger,
 
     active, uat_formatters = _resolve_keylog_formatters(
         config, protocol_handler, protocol_registry)
+    _add_shared_delegate_keylog_handlers(config, keylog, active, logger, handlers, live_info)
     split_paths = None
     if not active and not uat_formatters:
         logger.warning(
@@ -254,6 +255,42 @@ def _add_keylog_handlers(config, protocol_handler, protocol_registry, logger,
             handler._dir,
         )
     return split_paths
+
+
+def shared_delegates_requested(config) -> bool:
+    """Whether --include-shared-delegates asked to capture shared system processes."""
+    device = getattr(config, "device", None)
+    return bool(getattr(device, "include_shared_delegates", False))
+
+
+def _shared_delegate_paths(keylog, active):
+    """``{protocol: <keylog>.shared}`` for the active line formatters (split names like the main -k)."""
+    from .keylog_paths import shared_delegate_keylog_path, split_keylog_path
+    if len(active) == 1:
+        return {active[0].protocol: shared_delegate_keylog_path(keylog)}
+    return {f.protocol: shared_delegate_keylog_path(split_keylog_path(keylog, f.protocol))
+            for f in active}
+
+
+def _add_shared_delegate_keylog_handlers(config, keylog, active, logger, handlers, live_info):
+    """With --include-shared-delegates and -k: shared system processes' keys go to ``<keylog>.shared``."""
+    if not shared_delegates_requested(config) or not active:
+        return
+    from .shared_delegate_keylog_handler import SharedKeylogOutputHandler
+    paths = _shared_delegate_paths(keylog, active)
+    for fmt in active:
+        handlers.append(SharedKeylogOutputHandler(paths[fmt.protocol], formatter=fmt,
+                                                  target=config.target or ""))
+    live_info["shared_delegate_keylogs"] = paths
+    logger.info("shared delegates keylog (not attributable to the target): %s",
+                ", ".join(paths.values()))
+
+
+def log_shared_delegates_without_keylog(config, logger) -> None:
+    """--include-shared-delegates without -k: shared system processes' keys are written nowhere."""
+    if shared_delegates_requested(config) and not config.output.keylog:
+        logger.info("--include-shared-delegates without -k: keys of shared system "
+                    "processes are not written anywhere (add -k to get <keylog>.shared)")
 
 
 def _record_split_keylogs(config, pcap_obj, split_paths):
@@ -414,6 +451,7 @@ class OutputHandlerFactory:
         split_paths = _add_keylog_handlers(
             config, protocol_handler, protocol_registry, logger, handlers, live_info)
         _record_split_keylogs(config, pcap_obj, split_paths)
+        log_shared_delegates_without_keylog(config, logger)
         _add_memory_scan_handler(config, logger, handlers, live_info)
         _add_json_handler(config, session_data, handlers)
         _add_tap_handler(config, logger, handlers)

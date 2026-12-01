@@ -283,15 +283,16 @@ sudo apt update && sudo apt install python3-dev build-essential
 friTap's `requirements.txt` allows a **range**, not a single version:
 
 ```
-frida>=17.0.0,<17.16.0; python_version < "3.11"
+frida>=17.0.0,!=17.16.4,!=17.17.0,<18.0.0; python_version < "3.11"
 frida>=17.0.0,<18.0.0; python_version >= "3.11"
 frida-tools>=14.0.0,<15.0.0
 ```
 
-On Python 3.10 the range stops below 17.16.0: frida 17.16.0 and later import
+On Python 3.10 two releases are excluded: frida 17.16.4 and 17.17.0 import
 `typing.NotRequired`, which needs Python 3.11+, while still advertising
-`Requires-Python: >=3.7`. Installing one on 3.10 fails with
-`ImportError: cannot import name 'NotRequired' from 'typing'`.
+`Requires-Python: >=3.7`. Installing one of them on 3.10 fails with
+`ImportError: cannot import name 'NotRequired' from 'typing'`. frida 17.18.0
+and later fall back to `typing_extensions` and work on 3.10 again.
 
 ```bash
 # Check frida versions
@@ -301,7 +302,7 @@ frida --version
 # Reinstall within the supported range (do not over-pin)
 pip uninstall frida frida-tools
 pip install "frida>=17.0.0,<18.0.0" "frida-tools>=14.0.0,<15.0.0"   # Python 3.11+
-pip install "frida>=17.0.0,<17.16.0" "frida-tools>=14.0.0,<15.0.0"  # Python 3.10
+pip install "frida>=17.0.0,!=17.16.4,!=17.17.0,<18.0.0" "frida-tools>=14.0.0,<15.0.0"  # Python 3.10
 
 # Verify friTap compatibility
 fritap --version
@@ -312,6 +313,9 @@ fritap --version
     frida-server is a different version from the host `frida` package — not that
     the host package is wrong. Update the *server* to match, rather than pinning
     the host down to an old release.
+
+For which Frida versions enable which friTap behaviour, and the workarounds that
+stay active on older releases, see [Frida Version Notes](frida-versions.md).
 
 ## Permission Issues
 

@@ -30,10 +30,13 @@ def build_capture_config(parsed, install_lsass_hook):
 
 
 def _apply_profile_flags(device, parsed):
-    """--profile / --discover / --also-package (no from_legacy_params parameters)."""
+    """--profile / --discover[-baseline/-probe] / --also-package / --include-shared-delegates (no from_legacy_params parameters)."""
     device.profile_path = getattr(parsed, "profile", None)
     device.discover_seconds = getattr(parsed, "discover", None)
+    device.discover_baseline = getattr(parsed, "discover_baseline", None) or 0.0
+    device.discover_probe = bool(getattr(parsed, "discover_probe", False))
     device.also_packages = list(getattr(parsed, "also_package", None) or [])
+    device.include_shared_delegates = bool(getattr(parsed, "include_shared_delegates", False))
 
 
 def _config_from_capture_flags(parsed, install_lsass_hook):

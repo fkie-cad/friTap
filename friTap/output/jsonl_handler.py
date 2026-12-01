@@ -30,6 +30,12 @@ def is_internal_event(event: "FriTapEvent") -> bool:
     return type(event).__name__ in INTERNAL_EVENTS
 
 
+def is_key_material_event(event: "FriTapEvent") -> bool:
+    """True for KeylogEvent and its subclasses (e.g. SharedDelegateKeylogEvent): redacted unless -k/--json-keys."""
+    from ..events import KeylogEvent
+    return isinstance(event, KeylogEvent)
+
+
 def is_hidden_agent_dev_log(event: "FriTapEvent", include_agent_dev_logs: bool) -> bool:
     """True for an agent developer diagnostic (devlog/console_dev) that stays
     out of the JSONL output because debug output (-d / -do) is off."""
@@ -90,7 +96,7 @@ class JsonlOutputHandler(OutputHandler):
                 record[key] = value.hex()
             else:
                 record[key] = value
-        if type(event).__name__ == "KeylogEvent":
+        if is_key_material_event(event):
             record = apply_key_material_policy(record, self._include_key_material)
         return record
 

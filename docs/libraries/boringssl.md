@@ -169,6 +169,32 @@ run on the same library build skips the scan.
 - **Clearing:** delete `learned_offsets.json`. Unreadable, oversized (>1 MiB) or
   malformed files are ignored.
 
+#### Stripped system libraries (minidebuginfo)
+
+Android system libraries (Conscrypt `libssl.so`, `libhttpengine.so`, ...) have no
+`.symtab`, but most keep a `.gnu_debugdata` section: an xz-compressed mini ELF
+listing their local functions. friTap can read it on the host and seed the
+learned cache, so the agent hooks `ssl_log_secret` (and `SSL_read`/`SSL_write`
+when both are listed) without running the locator:
+
+```bash
+# pull the library from the device and learn from it
+python -m friTap.symbols --serial <SERIAL> \
+    --lib /apex/com.android.conscrypt/lib64/libssl.so
+# or learn from a copy on the host
+python -m friTap.symbols --local ./libhttpengine.so
+```
+
+The entry is keyed like an agent-learned one (GNU build id, Frida `Module.size`
+computed from the `PT_LOAD` headers, arch) and uses the same hash windows, so the
+agent verifies it live before hooking. C++ names such as
+`_ZN4bssl14ssl_log_secret...` match `ssl_log_secret`; overloaded names are
+skipped. `--cache` selects another cache file and `--module` overrides the
+module basename. Exit code 1 means the library had no usable `.gnu_debugdata`
+symbols and the cache is unchanged. From Python:
+`friTap.symbols.learned_entry_from_library(path, module)` and
+`friTap.symbols.device_library.learn_from_device_library(serial, path, module, store)`.
+
 ### BoringSecretHunter
 
 If the miss notice appears (non-arm64 target, or a build the locator does not

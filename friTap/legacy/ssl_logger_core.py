@@ -52,6 +52,7 @@ from .ssl_logger_crash import (  # noqa: F401 - re-exported for tests
     IOS_CRASH_REPORT_CLOCK_TOLERANCE,
     CrashReportMixin,
 )
+from .ssl_logger_discovery_hint import DiscoveryHintMixin
 from .ssl_logger_following import ProcessFollowingMixin
 from .ssl_logger_messages import (  # noqa: F401 - ByteBudgetQueue / MESSAGE_QUEUE_* re-exported for tests
     MESSAGE_QUEUE_DROP_LOG_INTERVAL,
@@ -164,6 +165,7 @@ class SSL_Logger(
     SessionLifecycleMixin,
     TeardownMixin,
     CrashReportMixin,
+    DiscoveryHintMixin,
     WineMixin,
 ):
 
@@ -348,6 +350,9 @@ class SSL_Logger(
         # detected" exit hint. Every keylog producer emits a KeylogEvent, so one
         # subscription gives a source-agnostic "did we get keys?".
         self._captured_any_secret = False
+        # Only the target's own transport keys (not memory-scan findings) count
+        # for the "no TLS keys -> try process discovery" hint.
+        self._captured_transport_secret = False
         self._event_bus.subscribe(KeylogEvent, self._on_keylog_captured)
         self._event_bus.subscribe(DatalogEvent, self._on_traffic_captured)
 
@@ -768,6 +773,7 @@ class SSL_Logger(
 
             self._event_bus.emit(ScriptLoadedEvent(
                 script_name=self.agent_script, plugin_name="", load_order="main",
+                process_origin=self._instrument_origin(script, is_main),
             ))
         elif is_main:
             # No main agent this run; the memory-scan plugin owns the session.
@@ -789,9 +795,7 @@ class SSL_Logger(
                     exc_info=True,
                 )
 
-        self._event_bus.emit(InstrumentEvent(
-            target=self.target_app, backend=self._backend.name,
-        ))
+        self._emit_instrument_event(script, is_main)
 
         if self.payload_modification:
             # One watcher per session, started on the first instrument() only
@@ -799,6 +803,16 @@ class SSL_Logger(
             self._start_payload_mod_watcher()
 
         return script
+
+    def _emit_instrument_event(self, script, is_main: bool) -> None:
+        """InstrumentEvent tagged with the instrumented process's origin (and its pid)."""
+        origin = self._instrument_origin(script, is_main)
+        pid = origin.get("pid") if origin else None
+        self._event_bus.emit(InstrumentEvent(
+            process_id="" if pid is None else str(pid),
+            target=self.target_app, backend=self._backend.name,
+            process_origin=origin,
+        ))
 
     def start_fritap_session_instrumentation(self, own_message_handler, process):
         self.process = process
@@ -895,6 +909,8 @@ class SSL_Logger(
             # Already explained; the pid is probably gone, so resume quietly.
             self._resume_suspended(self.pid)
             return
+        # friTap's own failure, not the app's: no "try process discovery" hint at exit.
+        self._instrumentation_failed = True
         self.logger.error(
             "Instrumentation failed — resuming spawned pid %s so it is not left "
             "suspended. It is now running WITHOUT friTap instrumentation; no "

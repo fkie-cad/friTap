@@ -49,6 +49,7 @@ from .events import (
     PlatformReportEvent,
     RequestContextEvent,
     SessionEvent,
+    as_shared_delegate_event,
 )
 from .schemas.agent_messages import RequestContextPoint
 from .text_safety import safe_terminal_text
@@ -212,10 +213,14 @@ class MessageRouter:
             self._routing.origin = None
 
     def _publish(self, event) -> None:
-        """Emit *event* tagged with the routed payload's process origin (an origin already set wins)."""
+        """Emit *event* tagged with the routed payload's process origin (an origin already set wins).
+
+        Key/data events of a ``shared_system`` origin are re-typed to their SharedDelegate* class.
+        """
         if event.process_origin is None:
             event.process_origin = getattr(self._routing, "origin", None)
-        self._event_bus.emit(event)
+        # Shared system processes (--include-shared-delegates) get their own event classes.
+        self._event_bus.emit(as_shared_delegate_event(event))
 
     def _dispatch(self, payload: dict, data: bytes) -> None:
         """Emit the event for one normalized payload by its ``contentType``."""

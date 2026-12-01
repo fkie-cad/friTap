@@ -16,7 +16,7 @@ from friTap.agent_api.capture.runner import (
     MIN_DURATION_S,
 )
 from friTap.agent_api.capture.status import ENDED_BY_VALUES, PROTOCOL_STATUS_VALUES
-from friTap.agent_api.registry import ToolSpec
+from friTap.agent_api.registry import ToolHints, ToolSpec, read_hints
 from friTap.agent_api.schema import object_schema, page_params
 from friTap.agent_api.services import capture as capture_service
 from friTap.agent_api.services import discovery, process_discovery
@@ -95,6 +95,12 @@ def _start_params() -> dict[str, Any]:
         "also_package": {"type": "array", "items": _ANDROID_PACKAGE, "maxItems": 16,
                          "description": "Android device only: also spawn-gate and instrument "
                                         "these packages, e.g. a delegate app (--also-package)."},
+        "include_shared_delegates": {"type": "boolean", "default": False,
+                                     "description": "With profile: also hook the profile's "
+                                                    "shared system processes; their keys go "
+                                                    "to keys.log.shared, never the .tap "
+                                                    "(--include-shared-delegates). Needs "
+                                                    "server --allow-shared-delegates."},
     }, required=("target",))
 
 
@@ -115,6 +121,15 @@ _PROTOCOL_STATS = {"type": "object", "properties": {
     "hook_status": {"type": "string", "enum": ["attached", "no_library_seen", "failed"],
                     "description": "Hook level only (attached even when idle); "
                                    "read status for in-use."}}}
+
+_HINT = {"type": "object", "properties": {
+    "code": {"type": "string", "description": "no_keys | target_exited_early (open set)."},
+    "message": _STRING,
+    "suggestions": {"type": "array", "items": _STRING,
+                    "description": "Suggested shell commands (friTap CLI / tlslibhunter)."},
+    "next_tool": {"type": ["string", "null"],
+                  "description": "The agent tool that acts on this hint, e.g. "
+                                 "discover_processes; null if none."}}}
 
 STATUS_RESULT = {"type": "object", "properties": {
     "schema": _STRING, "session_id": _STRING,
@@ -143,6 +158,12 @@ STATUS_RESULT = {"type": "object", "properties": {
     "keylog_files": {"type": "array", "items": _STRING},
     "stderr_log": _STRING, "stderr_tail": _STRING, "detach_reason": _STRING,
     "error": {"type": "object"},
+    "hints": {"type": "array", "items": _HINT,
+              "description": "friTap's next-step suggestions (present only when it made "
+                             "one). Codes no_keys / target_exited_early: the app likely "
+                             "hands its TLS to another process; call next_tool "
+                             "(discover_processes with write_profile), then start_capture "
+                             "with that profile."},
     "phases": {"type": "array", "items": {"type": "object"}}}}
 
 START_RESULT = {"type": "object", "properties": {
@@ -178,6 +199,9 @@ PROCESS_DISCOVERY_RESULT = {"type": "object", "properties": {
     "schema": _STRING, "device": {"type": ["string", "null"]}, "package": _STRING,
     "duration_s": {"type": "integer"}, "total": {"type": "integer"},
     "candidates": {"type": "array", "items": _DISCOVERED_CANDIDATE},
+    "gaps": {"type": "array", "description": "What discovery could not see (code: no_root, "
+             "fd_visibility_incomplete, maps_unavailable, socket_table_unavailable, "
+             "foreground_unavailable; untrusted.detail).", "items": {"type": "object"}},
     "profile": {"type": "string", "description": "Saved profile path (write_profile)."},
     "untrusted": {"type": "object"}}}
 
@@ -194,23 +218,34 @@ def _capture_specs() -> list[ToolSpec]:
         ToolSpec("start_capture", "Start a live capture of a target in the background; "
                  "returns a session_id.", _start_params(),
                  lambda p, ctx: capture_service.start_capture(p, ctx),
-                 kind="capture", mutating=True, result_schema=START_RESULT),
+                 kind="capture", mutating=True, result_schema=START_RESULT, requires_capture=True,
+                 # Spawning restarts the target and hooks run inside it: not reversible.
+                 hints=ToolHints("Start live capture", read_only=False, destructive=True,
+                                 idempotent=False, open_world=True)),
         ToolSpec("capture_status", "State, hook status, protocols in use (vs. idle hooks) "
                  "and per-protocol counters of a session.", session_params,
                  lambda p, ctx: capture_service.capture_status(p["session_id"]),
-                 kind="capture", result_schema=STATUS_RESULT),
+                 kind="capture", result_schema=STATUS_RESULT, requires_capture=True,
+                 hints=read_hints("Capture status", open_world=True)),
         ToolSpec("stop_capture", "Stop a capture session (SIGINT, clean teardown) and return "
                  "its final status.", session_params,
                  lambda p, ctx: capture_service.stop_capture(p["session_id"]),
-                 kind="capture", mutating=True, result_schema=STATUS_RESULT),
+                 kind="capture", mutating=True, result_schema=STATUS_RESULT, requires_capture=True,
+                 # Ends the session for good; stopping a stopped session just returns its status.
+                 hints=ToolHints("Stop live capture", read_only=False, destructive=True,
+                                 idempotent=True, open_world=True)),
         ToolSpec("mark_phase", "Record a timestamped phase label (e.g. 'login') in a running "
                  "capture.", object_schema({**_SESSION_ID, "label": _PHASE_LABEL},
                      required=("session_id", "label")),
                  lambda p, ctx: capture_service.mark_phase(p["session_id"], p["label"]),
-                 kind="capture", mutating=True, result_schema=PHASE_RESULT),
+                 kind="capture", mutating=True, result_schema=PHASE_RESULT, requires_capture=True,
+                 # Appends a marker (each call adds one); nothing is replaced.
+                 hints=ToolHints("Mark capture phase", read_only=False, destructive=False,
+                                 idempotent=False, open_world=False)),
         ToolSpec("list_sessions", "List the capture sessions of this server.",
                  object_schema({}), lambda p, ctx: capture_service.list_sessions(),
-                 kind="capture", result_schema=SESSIONS_RESULT),
+                 kind="capture", result_schema=SESSIONS_RESULT, requires_capture=True,
+                 hints=read_hints("List capture sessions")),
     ]
 
 
@@ -223,16 +258,22 @@ def _discovery_specs() -> list[ToolSpec]:
     return [
         ToolSpec("list_devices", "List Frida devices (id, name, type) usable as capture "
                  "device.", object_schema({}), lambda p, ctx: discovery.list_devices(),
-                 kind="discover", result_schema=DEVICES_RESULT),
+                 kind="discover", result_schema=DEVICES_RESULT,
+                 hints=read_hints("List Frida devices", open_world=True)),
         ToolSpec("list_apps", "List installed apps (or processes) of a device; running ones "
                  "first.", apps_params,
                  lambda p, ctx: discovery.list_apps(p.get("device"), p.get("host"),
                                                     p["running"], p["limit"], p.get("cursor")),
-                 kind="discover", result_schema=APPS_RESULT),
+                 kind="discover", result_schema=APPS_RESULT,
+                 hints=read_hints("List device apps", open_world=True)),
         ToolSpec("discover_processes", "Find the Android processes carrying an app's TLS "
                  "(tlsLibHunter); can save a profile.", _discover_processes_params(),
                  lambda p, ctx: process_discovery.discover_processes(p, ctx),
-                 kind="discover", mutating=True, result_schema=PROCESS_DISCOVERY_RESULT),
+                 kind="discover", mutating=True, result_schema=PROCESS_DISCOVERY_RESULT,
+                 requires_capture=True,
+                 # probe launches the app; write_profile replaces an existing profile file.
+                 hints=ToolHints("Discover TLS processes", read_only=False, destructive=True,
+                                 idempotent=False, open_world=True)),
     ]
 
 
@@ -245,6 +286,13 @@ def _discover_processes_params() -> dict[str, Any]:
                        "maximum": process_discovery.MAX_DISCOVERY_S,
                        "default": process_discovery.DEFAULT_DISCOVERY_S,
                        "description": "Seconds to sample the device; use the app meanwhile."},
+        "baseline": {"type": "number", "minimum": 0, "maximum": process_discovery.MAX_BASELINE_S,
+                     "default": 0,
+                     "description": "Idle seconds sampled first; sockets new afterwards rank "
+                                    "first (keep the app idle, then use it)."},
+        "probe": {"type": "boolean", "default": False,
+                  "description": "Run tlsLibHunter's binder probe first (attaches Frida, "
+                                 "launches the app) to find more delegate apps."},
         "write_profile": {"type": "string", "minLength": 1,
                           "description": "Save the profile as this .json path under the sandbox "
                                          "root, for start_capture(profile=...)."},

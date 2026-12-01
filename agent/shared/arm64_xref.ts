@@ -244,10 +244,13 @@ export function patternByteLength(pattern: string): number {
 
 /**
  * `pattern` without its leading wildcard bytes ("??" or mask 00), and how many were
- * dropped. Frida up to at least 17.15 (the last release for Python 3.10, e.g. Ubuntu
- * 22.04) rejects a pattern that starts with a wildcard ("invalid match pattern"). Every
+ * dropped. Frida <= 17.15 rejects a pattern that starts with a wildcard ("invalid match
+ * pattern"); 17.27.5 accepts it (the exact first accepting version is unverified). Every
  * ADD/LDR-imm word pattern does, because its first byte holds only register bits, so the
- * scan used to find nothing on those runtimes. A pattern of wildcards only is kept as is.
+ * scan used to find nothing on those runtimes. friTap keeps stripping so old Frida
+ * releases stay supported (see the `leadingWildcardPatterns` flag in
+ * agent/shared/frida_features.ts and docs/troubleshooting/frida-versions.md). A pattern
+ * of wildcards only is kept as is.
  */
 export function withoutLeadingWildcards(pattern: string): { pattern: string; skipped: number } {
     const [needleHalf, maskHalf] = pattern.split(":");

@@ -54,6 +54,7 @@ class SessionManager:
     def start(self, request: CaptureRequest, ctx: ToolContext) -> CaptureSession:
         """Check policy and limits, then launch ``request`` (its session_dir is ignored)."""
         check_capture_allowed(request.target, ctx)
+        check_shared_delegates_allowed(request, ctx)
         validate_request(request)
         request = sandbox_option_paths(request, ctx)
         request = sandbox_profile_path(request, ctx)
@@ -119,6 +120,14 @@ def check_capture_allowed(target: str, ctx: ToolContext) -> None:
                         hint="allowed: " + ", ".join(ctx.allow_targets))
 
 
+def check_shared_delegates_allowed(request: CaptureRequest, ctx: ToolContext) -> None:
+    """Raise ``forbidden`` for ``include_shared_delegates`` unless the server allows it."""
+    if request.include_shared_delegates and not ctx.allow_shared_delegates:
+        raise ToolError("include_shared_delegates is disabled on this server", "forbidden",
+                        param="include_shared_delegates",
+                        hint="start the server with --allow-shared-delegates")
+
+
 def sandbox_option_paths(request: CaptureRequest, ctx: ToolContext) -> CaptureRequest:
     """Resolve file-path option values (``offsets``/``patterns``) under ``ctx.root``.
 
@@ -155,7 +164,7 @@ def sandbox_profile_path(request: CaptureRequest, ctx: ToolContext) -> CaptureRe
 
 
 def check_profile_packages_allowed(request: CaptureRequest, ctx: ToolContext) -> None:
-    """Every package the capture instruments (profile + also_package) must pass the allow-list."""
+    """Every package the capture instruments (profile + also_package, + shared ones when included) must pass the allow-list."""
     for package in _instrumented_packages(request):
         if not ctx.target_allowed(package):
             raise ToolError(f"package {package!r} is not in the allow-list", "forbidden",
@@ -163,9 +172,13 @@ def check_profile_packages_allowed(request: CaptureRequest, ctx: ToolContext) ->
 
 
 def _instrumented_packages(request: CaptureRequest) -> list[str]:
+    """also_package + the profile's hooked packages (shared ones too with include_shared_delegates)."""
     packages = list(request.also_packages)
     if request.profile:
-        packages += android_discovery.non_shared_packages(_load_profile(request.profile))
+        profile = _load_profile(request.profile)
+        packages += android_discovery.non_shared_packages(profile)
+        if request.include_shared_delegates:
+            packages += [cand.package for cand in profile.shared_candidates()]
     return list(dict.fromkeys(packages))
 
 

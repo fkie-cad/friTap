@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any, Callable, Dict, List, Optional, Tuple, Type
 
 #: Payload key the host stamps on every agent message with its process origin
@@ -96,6 +96,46 @@ class DatalogEvent(FriTapEvent):
     observed_dst_addr: str = ""
     observed_dst_port: int = 0
     observed_ss_family: str = ""
+
+
+#: process_origin role of a shared system process (GMS, Play Store, ...): its traffic
+#: serves many apps and is not attributable to the target (--include-shared-delegates).
+SHARED_SYSTEM_ROLE = "shared_system"
+
+
+@dataclass
+class SharedDelegateKeylogEvent(KeylogEvent):
+    """Key material from a shared system process (``--include-shared-delegates``).
+
+    A separate class because the EventBus dispatches on the exact type: the main
+    keylog, pcap, flow and capture-tracking subscribers of :class:`KeylogEvent`
+    never see it; only ``<keylog>.shared`` (and the redacting JSONL catch-alls) do.
+    """
+
+
+@dataclass
+class SharedDelegateDatalogEvent(DatalogEvent):
+    """Plaintext from a shared system process; kept out of the target's pcap/flows (see :class:`SharedDelegateKeylogEvent`)."""
+
+
+_SHARED_DELEGATE_CLASSES = {KeylogEvent: SharedDelegateKeylogEvent,
+                            DatalogEvent: SharedDelegateDatalogEvent}
+
+
+def is_shared_delegate_origin(origin: Optional[Dict[str, Any]]) -> bool:
+    """Whether a ``process_origin`` names a shared system process."""
+    return isinstance(origin, dict) and origin.get("role") == SHARED_SYSTEM_ROLE
+
+
+def as_shared_delegate_event(event: FriTapEvent) -> FriTapEvent:
+    """*event* re-typed as its shared-delegate class when it is an exact Keylog/DatalogEvent from a shared system process, else unchanged."""
+    shared_cls = _SHARED_DELEGATE_CLASSES.get(type(event))
+    if shared_cls is None or not is_shared_delegate_origin(event.process_origin):
+        return event
+    values = {f.name: getattr(event, f.name) for f in fields(event) if f.init}
+    shared = shared_cls(**values)
+    shared._cancelled = event._cancelled
+    return shared
 
 
 @dataclass
@@ -302,6 +342,20 @@ class DetachReportEvent(FriTapEvent):
     """
     report: Optional[dict] = None
     status: Optional[str] = None
+
+
+@dataclass
+class HintEvent(FriTapEvent):
+    """A friTap-generated next-step suggestion, emitted at most once per code before outputs close.
+
+    *code* is machine-readable (``no_keys`` / ``target_exited_early``: re-run with
+    process discovery, see :mod:`friTap.discovery_hints`), *message* the prose and
+    *suggestions* the suggested commands. Built by friTap, but the commands embed
+    the (escaped) target package name from the command line.
+    """
+    code: str = ""
+    message: str = ""
+    suggestions: List[str] = field(default_factory=list)
 
 
 @dataclass

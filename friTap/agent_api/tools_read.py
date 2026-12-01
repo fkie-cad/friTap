@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from friTap.agent_api import envelope, protocol_catalog
 from friTap.agent_api.context import ToolContext
 from friTap.agent_api.errors import ToolError
-from friTap.agent_api.registry import ToolSpec
+from friTap.agent_api.registry import ToolHints, ToolSpec, read_hints
 from friTap.agent_api.schema import (
     COMPACT_PAGE_LIMIT,
     SHOW_VALUES,
@@ -89,6 +89,7 @@ _SUPPORTED_SPEC = ToolSpec(
     params_schema=object_schema({}),
     handler=_list_supported_protocols,
     kind="discover",
+    hints=read_hints("List supported capture protocols"),
     result_schema=_result(SCHEMA_CAPTURE_PROTOCOLS, {
         "protocols": {"type": "array", "items": {"type": "object", "properties": {
             "name": _STR, "display_name": _STR, "description": _STR, "category": _STR,
@@ -119,6 +120,7 @@ _PROTOCOLS_SPEC = ToolSpec(
     params_schema=_tap_schema({}),
     handler=_list_protocols,
     kind="read",
+    hints=read_hints("List protocols in a capture"),
     result_schema=_result(SCHEMA_PROTOCOLS, {
         "source": _SOURCE, "protocols": _COUNTS, "app_protocols": _COUNTS,
         "known_protocols": {"type": "array", "items": _STR},
@@ -180,6 +182,7 @@ _DIGEST_SPEC = ToolSpec(
     params_schema=_tap_schema(_digest_params()),
     handler=_get_digest,
     kind="read",
+    hints=read_hints("Capture digest"),
     result_schema={"type": "object", "properties": {
         "schema": {"enum": ["fritap.digest/2", SCHEMA_DIGEST_MD]},
         "source": _SOURCE, "params": {"type": "object"}, **_NOTICE,
@@ -205,6 +208,7 @@ _ENDPOINTS_SPEC = ToolSpec(
     params_schema=_tap_schema({**SLICE_PARAMS, **_COMPACT_PAGE}),
     handler=_list_endpoints,
     kind="read",
+    hints=read_hints("List endpoints"),
     result_schema=_result(SCHEMA_ENDPOINTS, {
         "source": _SOURCE, "total": _INT, "next_cursor": _CURSOR, **_NOTICE,
         "rows": {"type": "array", "items": {"type": "object", "properties": {
@@ -232,6 +236,7 @@ _FLOW_SPEC = ToolSpec(
     }, required=("ref",)),
     handler=_get_flow,
     kind="read",
+    hints=read_hints("Get flow"),
     result_schema={"type": "object", "properties": {
         "schema": {"const": "fritap.flow/1"}, "source": {"type": "object"},
         "params": {"type": "object"}, **_NOTICE, "flow": {"type": "object"},
@@ -264,6 +269,7 @@ _FINDINGS_SPEC = ToolSpec(
     }),
     handler=_list_findings,
     kind="read",
+    hints=read_hints("List findings"),
     result_schema=_result(SCHEMA_FINDINGS, {
         "source": _SOURCE, "total": _INT, "next_cursor": _CURSOR, **_NOTICE,
         "summary": {"type": "object", "properties": {
@@ -321,6 +327,7 @@ _FIND_VALUES_SPEC = ToolSpec(
     params_schema=_tap_schema(_find_values_params(), required=("values",)),
     handler=_find_values,
     kind="read",
+    hints=read_hints("Find known values"),
     result_schema=_result(SCHEMA_FIND_VALUES, {
         "source": {"type": "object", "properties": {
             "file": _STR, "flows_total": _INT}},
@@ -532,6 +539,7 @@ _DIFF_SPEC = ToolSpec(
     params_schema=object_schema(_diff_params()),
     handler=_diff,
     kind="read",
+    hints=read_hints("Diff captures or phases"),
     result_schema={"type": "object", "properties": {
         "schema": {"enum": [SCHEMA_DIFF, SCHEMA_DIFF_MD]},
         "mode": _STR, "a": _STR, "b": _STR, "summary": {"type": "object"},
@@ -565,6 +573,9 @@ _EXPORT_SPEC = ToolSpec(
     }, required=("format", "out")),
     handler=_export,
     kind="export",
+    hints=ToolHints("Export capture to a file", read_only=False,
+                    # overwrite=true replaces an existing file, so the tool is not purely additive.
+                    destructive=True, idempotent=True, open_world=False),
     mutating=True,
     result_schema=_result(SCHEMA_EXPORT, {
         "path": _STR, "bytes": _INT, "sha256": _STR, "format": _STR}),

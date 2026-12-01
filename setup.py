@@ -60,9 +60,10 @@ setup(
             "bbpb>=1.0",
         ],
         # Optional MCP server for AI agents (`fritap mcp`); the REST server
-        # (`fritap serve`) needs no extra dependencies.
+        # (`fritap serve`) needs no extra dependencies. SDK 2.x serves both
+        # protocol eras (2026-07-28 and the initialize handshake up to 2025-11-25).
         "mcp": [
-            "mcp>=1.10,<2",
+            "mcp>=2.3,<3",
         ],
         # Optional Wireshark-viewable HTTP/3 in -p: re-encapsulates captured QUIC
         # plaintext as a synthetic QUIC connection (pylsqpack is a base dependency).

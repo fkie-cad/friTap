@@ -42,6 +42,8 @@ class _ChildAgent:
     # graceful_detach result (SSL_Logger.GRACEFUL_*), None until attempted;
     # decides whether teardown may unload the script.
     graceful_outcome: Optional[str] = None
+    # The agent's DetachReport dict from a graceful_detach that returned one.
+    detach_report: Optional[dict] = None
 
 
 class TargetOS(NamedTuple):

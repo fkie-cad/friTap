@@ -1,4 +1,8 @@
-"""MCP adapter tests: registry parity, call results, stdio round trips and HTTP auth."""
+"""MCP adapter tests: registry parity, call results, stdio round trips and HTTP auth.
+
+In-memory calls use the SDK's ``Client(server)``, which negotiates the modern 2026-07-28 era; the
+handshake era (``initialize``) is covered explicitly in ``TestProtocolEras`` and the stdio tests.
+"""
 
 from __future__ import annotations
 
@@ -12,9 +16,9 @@ import pytest
 pytest.importorskip("mcp")
 
 import anyio  # noqa: E402
-from mcp import ClientSession  # noqa: E402
+from mcp import Client, ClientSession  # noqa: E402
 from mcp.client.stdio import StdioServerParameters, stdio_client  # noqa: E402
-from mcp.shared.memory import create_connected_server_and_client_session  # noqa: E402
+from mcp.shared.exceptions import MCPError  # noqa: E402
 
 from friTap.agent_api.adapters import mcp_server  # noqa: E402
 from friTap.agent_api.context import ToolContext  # noqa: E402
@@ -25,6 +29,9 @@ from tests.unit.agent_api.fake_registry import (  # noqa: E402
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+MODERN_VERSION = "2026-07-28"
+LEGACY_VERSION = "2025-11-25"
+TOKEN = "s3cret"
 FAKE_STDIO_SCRIPT = (
     "from friTap.agent_api.adapters.mcp_server import serve_stdio\n"
     "from friTap.agent_api.context import ToolContext\n"
@@ -34,27 +41,44 @@ FAKE_STDIO_SCRIPT = (
 )
 
 
-def _in_memory(fn):
-    """Run ``fn(session)`` against the fake registry over an in-memory MCP transport."""
-    server = mcp_server.build_server(make_registry(), ToolContext(allow_capture=False))
-
+def _connected(server, fn, mode="auto"):
+    """Run ``fn(client)`` against ``server`` in-process (``mode`` as for ``mcp.Client``)."""
     async def main():
-        async with create_connected_server_and_client_session(server) as session:
-            return await fn(session)
+        async with Client(server, mode=mode) as client:
+            return await fn(client)
 
     return anyio.run(main)
 
 
-def _over_stdio(args, fn):
-    params = StdioServerParameters(command=sys.executable, args=args, cwd=str(REPO_ROOT),
-                                   env={**os.environ, "PYTHONPATH": str(REPO_ROOT)})
+def _in_memory(fn, mode="auto"):
+    """Run ``fn(client)`` against the fake registry over an in-memory MCP connection."""
+    return _connected(mcp_server.build_server(make_registry(), ToolContext(allow_capture=False)), fn, mode)
 
+
+def _stdio_params(args):
+    return StdioServerParameters(command=sys.executable, args=args, cwd=str(REPO_ROOT),
+                                 env={**os.environ, "PYTHONPATH": str(REPO_ROOT)})
+
+
+def _over_stdio(args, fn):
+    """Run ``fn(client)`` against a stdio server subprocess; the client probes ``server/discover``."""
     async def main():
         with anyio.fail_after(60):
-            async with stdio_client(params) as (read, write):
+            async with Client(_stdio_params(args)) as client:
+                assert client.protocol_version == MODERN_VERSION
+                return await fn(client)
+
+    return anyio.run(main)
+
+
+def _over_stdio_legacy(args, fn):
+    """Run ``fn(session)`` over stdio after a handshake-era ``initialize`` (a pre-2026 client)."""
+    async def main():
+        with anyio.fail_after(60):
+            async with stdio_client(_stdio_params(args)) as (read, write):
                 async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    return await fn(session)
+                    init = await session.initialize()
+                    return init, await fn(session)
 
     return anyio.run(main)
 
@@ -69,15 +93,62 @@ class TestDefinitions:
         tools = _in_memory(lambda s: s.list_tools())
         assert [t.name for t in tools.tools] == reg.names()
         for tool, spec in zip(tools.tools, reg.specs()):
-            assert tool.inputSchema == spec.params_schema
+            assert tool.input_schema == spec.params_schema
             assert tool.description == spec.summary
 
     def test_annotations_follow_kind(self):
+        """Tools without declared hints get the conservative defaults."""
         reg = make_registry()
         echo = mcp_server.tool_definition(reg.get("echo"))
         capture = mcp_server.tool_definition(reg.get("start_thing"))
-        assert echo.annotations.readOnlyHint is True and echo.annotations.destructiveHint is False
-        assert capture.annotations.readOnlyHint is False and capture.annotations.destructiveHint is True
+        assert echo.annotations.read_only_hint is True and echo.annotations.destructive_hint is False
+        assert echo.annotations.idempotent_hint is True and echo.annotations.open_world_hint is False
+        assert capture.annotations.read_only_hint is False and capture.annotations.destructive_hint is True
+        assert capture.annotations.idempotent_hint is False and capture.annotations.open_world_hint is True
+        assert echo.title == echo.annotations.title == "Echo"
+
+    def test_real_tools_declare_explicit_hints_and_titles(self):
+        from friTap.agent_api.registry import registry
+
+        for spec in registry.specs():
+            assert spec.hints is not None, spec.name
+            tool = mcp_server.tool_definition(spec)
+            assert tool.title and tool.annotations.title == tool.title, spec.name
+            assert tool.annotations.read_only_hint is (not spec.mutating), spec.name
+
+    @pytest.mark.parametrize("name,read_only,destructive,idempotent,open_world", [
+        ("get_digest", True, False, True, False),
+        ("list_supported_protocols", True, False, True, False),
+        ("diff", True, False, True, False),
+        ("export", False, True, True, False),
+        ("mark_phase", False, False, False, False),
+        ("list_sessions", True, False, True, False),
+        ("list_devices", True, False, True, True),
+        ("list_apps", True, False, True, True),
+        ("discover_processes", False, True, False, True),
+        ("capture_status", True, False, True, True),
+        ("start_capture", False, True, False, True),
+        ("stop_capture", False, True, True, True),
+    ])
+    def test_real_tool_hints(self, name, read_only, destructive, idempotent, open_world):
+        from friTap.agent_api.registry import registry
+
+        hints = mcp_server.tool_definition(registry.get(name)).annotations
+        assert (hints.read_only_hint, hints.destructive_hint, hints.idempotent_hint,
+                hints.open_world_hint) == (read_only, destructive, idempotent, open_world)
+
+    def test_mutating_tool_cannot_be_hinted_read_only(self):
+        from friTap.agent_api.registry import ToolSpec, read_hints
+
+        with pytest.raises(ValueError, match="read-only"):
+            ToolSpec("w", "Writes.", {"type": "object"}, lambda p, c: {}, "export", mutating=True,
+                     hints=read_hints("Writes"))
+
+    def test_output_schema_is_result_schema(self):
+        reg = make_registry()
+        tools = {t.name: t for t in _in_memory(lambda s: s.list_tools()).tools}
+        assert tools["echo"].output_schema == reg.get("echo").result_schema
+        assert tools["fail"].output_schema is None  # declares no result_schema
 
     def test_real_tools_have_no_top_level_combinators(self):
         """Claude rejects a top-level oneOf/anyOf/allOf and silently drops the tool."""
@@ -86,7 +157,7 @@ class TestDefinitions:
 
         for spec in registry.specs():
             tool = mcp_server.tool_definition(spec)
-            assert not set(TOP_LEVEL_COMBINATORS) & set(tool.inputSchema), spec.name
+            assert not set(TOP_LEVEL_COMBINATORS) & set(tool.input_schema), spec.name
 
     def test_source_group_moves_into_description(self):
         from friTap.agent_api.registry import registry
@@ -98,12 +169,57 @@ class TestDefinitions:
         assert tool.description.endswith("Give exactly one of: tap, session_id.")
 
 
+class TestCapturePolicyListing:
+    @staticmethod
+    def _listed(allow_capture):
+        from friTap.agent_api.registry import registry
+
+        server = mcp_server.build_server(registry, ToolContext(allow_capture=allow_capture))
+
+        async def names(client):
+            return [t.name for t in (await client.list_tools()).tools]
+
+        return _connected(server, names)
+
+    def test_capture_tools_hidden_without_allow_capture(self):
+        listed = self._listed(False)
+        for name in ("start_capture", "capture_status", "stop_capture", "mark_phase",
+                     "list_sessions", "discover_processes"):
+            assert name not in listed
+        assert {"get_digest", "list_devices", "list_apps", "export"} <= set(listed)
+
+    def test_capture_tools_listed_with_allow_capture(self):
+        from friTap.agent_api.registry import registry
+
+        assert self._listed(True) == registry.names()
+
+    def test_hidden_capture_tool_is_still_refused(self, tmp_path):
+        from friTap.agent_api.registry import registry
+
+        server = mcp_server.build_server(registry, ToolContext(root=tmp_path, allow_capture=False))
+        result = _connected(server, lambda c: c.call_tool("start_capture", {"target": "com.example.app"}))
+        assert result.is_error and _payload(result)["error_type"] == "forbidden"
+
+
+class TestInstructions:
+    @pytest.mark.parametrize("mode", ["auto", "legacy"])
+    def test_connection_returns_instructions(self, mode):
+        """``server/discover`` (modern) and ``initialize`` (legacy) both carry the instructions."""
+        instructions = _in_memory(lambda c: _value(c.instructions), mode)
+        assert instructions == mcp_server.SERVER_INSTRUCTIONS
+        assert "get_digest" in instructions and "--allow-capture" in instructions
+
+
+async def _value(value):
+    return value
+
+
 class TestCallTool:
     def test_success_has_text_and_structured_content(self):
         result = _in_memory(lambda s: s.call_tool("echo", {"text": "hi", "times": 2}))
-        assert not result.isError
+        assert not result.is_error
         assert _payload(result)["echo"] == "hihi"
-        assert result.structuredContent["echo"] == "hihi"
+        assert result.structured_content["echo"] == "hihi"
 
     def test_context_reaches_handler(self):
         result = _in_memory(lambda s: s.call_tool("start_thing", {}))
@@ -111,14 +227,14 @@ class TestCallTool:
 
     def test_bad_param_is_error_json(self):
         result = _in_memory(lambda s: s.call_tool("echo", {"times": 0}))
-        assert result.isError
+        assert result.is_error
         assert _payload(result)["error_type"] == "bad_param"
 
     def test_unknown_tool_and_runtime_error(self):
         unknown = _in_memory(lambda s: s.call_tool("ech", {}))
-        assert unknown.isError and _payload(unknown)["error_type"] == "unknown_tool"
+        assert unknown.is_error and _payload(unknown)["error_type"] == "unknown_tool"
         failed = _in_memory(lambda s: s.call_tool("fail", {}))
-        assert failed.isError and _payload(failed)["exit_code"] == 1
+        assert failed.is_error and _payload(failed)["exit_code"] == 1
 
 
 @pytest.fixture
@@ -177,12 +293,11 @@ class TestPrompts:
 
     def test_unknown_prompt_is_invalid_params(self, fake_skills):
         from mcp import types
-        from mcp.shared.exceptions import McpError
 
         async def request_unknown(session):
             try:
                 await session.get_prompt("nope")
-            except McpError as err:
+            except MCPError as err:
                 return err.error
             return None
 
@@ -191,9 +306,7 @@ class TestPrompts:
         assert "nope" in error.message
 
     def test_unknown_prompt_error_data(self, fake_skills):
-        from mcp.shared.exceptions import McpError
-
-        with pytest.raises(McpError) as caught:
+        with pytest.raises(MCPError) as caught:
             mcp_server.get_prompt_result("nope", None)
         assert caught.value.error.data["error_type"] == "unknown_prompt"
 
@@ -213,13 +326,8 @@ class TestValueGating:
 
     def test_show_values_is_forbidden_error(self):
         server = mcp_server.build_server(make_reveal_registry(), ToolContext(allow_values=False))
-
-        async def main():
-            async with create_connected_server_and_client_session(server) as session:
-                return await session.call_tool("reveal", {"show_values": True})
-
-        result = anyio.run(main)
-        assert result.isError
+        result = _connected(server, lambda c: c.call_tool("reveal", {"show_values": True}))
+        assert result.is_error
         assert _payload(result)["error_type"] == "forbidden"
 
 
@@ -239,12 +347,20 @@ class TestStdio:
         tools, result = _over_stdio(["-m", "friTap.friTap", "mcp"], run)
         from friTap.agent_api import registry
 
+        visible = [spec.name for spec in registry.specs() if not spec.requires_capture]
+        assert sorted(t.name for t in tools.tools) == visible  # no --allow-capture
+        assert result.is_error and _payload(result)["error_type"] == "unknown_tool"
+
+    def test_fritap_mcp_allow_capture_lists_everything(self):
+        async def run(session):
+            return await session.list_tools()
+
+        tools = _over_stdio(["-m", "friTap.friTap", "mcp", "--allow-capture"], run)
+        from friTap.agent_api import registry
+
         assert sorted(t.name for t in tools.tools) == registry.names()
-        assert result.isError and _payload(result)["error_type"] == "unknown_tool"
 
     def test_fritap_mcp_prompts_round_trip(self):
-        from mcp.shared.exceptions import McpError
-
         from friTap.skills import get_skill, list_skills
 
         prompt_args = {"target": "com.android.chrome", "device": "emulator-5556"}
@@ -255,7 +371,7 @@ class TestStdio:
             try:
                 await session.get_prompt("no-such-skill")
                 unknown_error = None
-            except McpError as err:
+            except MCPError as err:
                 unknown_error = err.error
             return prompts, rendered, unknown_error
 
@@ -270,6 +386,121 @@ class TestStdio:
         assert unknown_error is not None and "no-such-skill" in unknown_error.message
 
 
+class TestProtocolEras:
+    """One server, both protocol eras: 2026-07-28 (``server/discover``) and ``initialize`` (<= 2025-11-25)."""
+
+    def test_modern_client_discovers_in_memory(self):
+        async def run(client):
+            discovered = client.session.discover_result
+            return (client.protocol_version, discovered, await client.list_tools(),
+                    await client.call_tool("echo", {"text": "m"}))
+
+        version, discovered, tools, result = _in_memory(run)
+        assert version == MODERN_VERSION
+        assert discovered is not None and MODERN_VERSION in discovered.supported_versions
+        assert discovered.instructions == mcp_server.SERVER_INSTRUCTIONS
+        assert discovered.capabilities.tools is not None and discovered.capabilities.prompts is not None
+        assert [t.name for t in tools.tools] == ["echo", "fail", "start_thing"]
+        assert result.structured_content["echo"] == "m"
+
+    def test_legacy_client_in_memory(self):
+        async def run(client):
+            return (client.protocol_version, client.session.initialize_result,
+                    await client.call_tool("echo", {"text": "l"}), await client.call_tool("fail", {}))
+
+        version, init, result, failed = _in_memory(run, mode="legacy")
+        assert version == LEGACY_VERSION and init.server_info.name == "fritap"
+        assert result.structured_content["echo"] == "l"
+        assert failed.is_error and _payload(failed)["exit_code"] == 1
+
+    def test_legacy_initialize_over_stdio(self):
+        async def run(session):
+            return await session.list_tools(), await session.call_tool("echo", {"text": "x"})
+
+        init, (tools, result) = _over_stdio_legacy(["-c", FAKE_STDIO_SCRIPT], run)
+        assert init.protocol_version == LEGACY_VERSION
+        assert init.instructions == mcp_server.SERVER_INSTRUCTIONS
+        assert [t.name for t in tools.tools] == ["echo", "fail", "start_thing"]
+        assert _payload(result)["echo"] == "x"
+
+
+class TestHttpEras:
+    """Real streamable HTTP (uvicorn on a free loopback port) with token auth, both eras."""
+
+    @pytest.fixture(scope="class")
+    def http_url(self):
+        url, stop = _serve_http_in_thread(make_registry(), ToolContext())
+        yield url
+        stop()
+
+    @staticmethod
+    def _call(url, mode, token=TOKEN):
+        import httpx2
+        from mcp.client.streamable_http import streamable_http_client
+
+        async def main():
+            headers = {"Authorization": f"Bearer {token}"}
+            with anyio.fail_after(30):
+                async with httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30, read=60)) as http:
+                    async with Client(streamable_http_client(url, http_client=http), mode=mode) as client:
+                        return (client.protocol_version, client.session.discover_result,
+                                client.instructions, await client.list_tools(),
+                                await client.call_tool("echo", {"text": "h", "times": 3}),
+                                await client.call_tool("fail", {}))
+
+        return anyio.run(main)
+
+    @pytest.mark.parametrize("mode,version", [("auto", MODERN_VERSION), ("legacy", LEGACY_VERSION)])
+    def test_round_trip(self, http_url, mode, version):
+        negotiated, discovered, instructions, tools, result, failed = self._call(http_url, mode)
+        assert negotiated == version
+        assert (discovered is not None) is (mode == "auto")  # modern: a real server/discover over HTTP
+        assert instructions == mcp_server.SERVER_INSTRUCTIONS
+        assert [t.name for t in tools.tools] == ["echo", "fail", "start_thing"]
+        assert result.structured_content["echo"] == "hhh" and not result.is_error
+        assert failed.is_error and _payload(failed)["error_type"] == "runtime_error"
+
+    def test_modern_request_without_token_is_401(self, http_url):
+        import httpx2
+
+        body = {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {}}
+        resp = httpx2.post(http_url, json=body, headers={"MCP-Protocol-Version": MODERN_VERSION})
+        assert resp.status_code == 401 and resp.json()["error_type"] == "unauthorized"
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _serve_http_in_thread(registry, context):
+    """Start ``build_http_app`` under uvicorn in a daemon thread; returns ``(url, stop)``."""
+    import threading
+    import time
+
+    import uvicorn
+
+    port = _free_port()
+    app = mcp_server.build_http_app(registry, context, host="127.0.0.1", port=port, token=TOKEN)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 15
+    while not server.started:
+        if time.monotonic() > deadline or not thread.is_alive():
+            raise RuntimeError("uvicorn did not start")
+        time.sleep(0.02)
+
+    def stop():
+        server.should_exit = True
+        thread.join(10)
+
+    return f"http://127.0.0.1:{port}{mcp_server.MCP_PATH}", stop
+
+
 class TestHttp:
     def _client(self, token):
         from starlette.testclient import TestClient
@@ -282,14 +513,16 @@ class TestHttp:
             resp = client.post("/mcp/", json={})
             assert resp.status_code == 401 and resp.json()["error_type"] == "unauthorized"
 
-    def test_token_accepted_reaches_mcp(self):
+    @pytest.mark.parametrize("protocol_version", ["2025-06-18", LEGACY_VERSION])
+    def test_token_accepted_reaches_mcp(self, protocol_version):
         init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": "2025-06-18", "capabilities": {},
+            "protocolVersion": protocol_version, "capabilities": {},
             "clientInfo": {"name": "t", "version": "0"}}}
         headers = {"Authorization": "Bearer s3cret", "Accept": "application/json, text/event-stream"}
         with self._client("s3cret") as client:
             resp = client.post("/mcp/", json=init, headers=headers)
             assert resp.status_code == 200
+            assert resp.headers.get("mcp-session-id")  # the legacy leg keeps its session
 
 
 class TestCli:

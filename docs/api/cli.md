@@ -200,6 +200,23 @@ meanwhile), then capture as with `--profile`. Needs tlsLibHunter with its
 fritap -m --discover 20 -k keys.log com.google.android.apps.bard
 ```
 
+#### `--discover-baseline <seconds>`
+With `--discover` (default `0`, must be `>= 0`): first sample `<seconds>` while
+the app stays idle, then use it for the `--discover` time. Sockets that are new
+after the baseline rank first. friTap logs when to keep the app idle and when
+to use it. Needs tlsLibHunter 0.4.2 or newer.
+
+```bash
+fritap -m --discover 30 --discover-baseline 5 -k keys.log -s com.google.android.apps.bard
+```
+
+#### `--discover-probe`
+With `--discover`: first run tlsLibHunter's binder probe in the running app
+(launched if needed) to find delegate apps that `dumpsys` misses. A failing
+probe is a warning; discovery continues without it. With `-s` the app is
+force-stopped after the probe so friTap spawns it fresh. See
+[Process discovery](../advanced/process-discovery.md#workflow-learn-then-capture).
+
 #### `--also-package <package>`
 Android (`-m`): also spawn-gate and instrument `<package>` (repeatable), e.g. a
 delegate app that carries the target's traffic. The package is force-stopped once
@@ -210,6 +227,18 @@ profile.
 
 ```bash
 fritap -m --also-package com.google.android.googlequicksearchbox -k keys.log com.google.android.apps.bard
+```
+
+#### `--include-shared-delegates`
+With `--profile` or `--discover`: also attach the profile's running
+`shared_system` processes (GMS, Play Store, ...). They serve many apps, so
+they are never spawn-gated or force-stopped, and their keys go only to
+`<keylog>.shared` (with `-k`; without `-k` they are not written anywhere),
+never into the main keylog or pcap. See
+[Process discovery](../advanced/process-discovery.md#the-android-process-model).
+
+```bash
+fritap -m -s --profile profile.json --include-shared-delegates -k keys.log com.google.android.apps.bard
 ```
 
 #### `-ed, --enable_default_fd`
@@ -1445,7 +1474,10 @@ banner, log lines, `-v` hexdumps and the output of a spawned target all go to
   when the reason is unknown),
   or the event kind — `keylog`, `data`, `session`, `library`,
   `console`, `error`, `detach`, `instrument`, `platform_report`, `script_loaded`,
-  `socket_trace`, `ohttp`, `message`, … (`snake_case` of the event class),
+  `socket_trace`, `ohttp`, `message`, `hint`, … (`snake_case` of the event class;
+  a `hint` record is friTap's own next-step suggestion with `code`, `message`
+  and `suggestions`, e.g. `no_keys` / `target_exited_early`: re-run with
+  process discovery, see [Process discovery](../advanced/process-discovery.md#when-fritap-suggests-discovery)),
 - `"event"`: the event class name, `"event_type"` (present on every event
   record: the class name again, except `session` records where it is the
   session's own state such as `started`), `"timestamp"` (epoch seconds),

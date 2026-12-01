@@ -686,6 +686,8 @@ class CrashReportMixin:
             self.logger.warning(headline)
         else:
             self.logger.error(headline)
+        # Android -m without a profile and no keys: the app may have handed off.
+        self._log_early_exit_discovery_pointer()
 
         # Guidance applies to attach-mode crashes too. Anti-tamper is claimed
         # only on evidence; PairIP is never guessed for a normal app.

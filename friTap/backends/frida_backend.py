@@ -33,6 +33,8 @@ from .base import (
     ThreadInfo,
 )
 from .frida_chunked_loader import ChunkedLoadScript, needs_chunked_load
+from .frida_features import FridaFeatures, features_from_version, local_features
+from .frida_remote_limits import FIXED_VERSION as SERVER_LARGE_MESSAGES_VERSION
 
 _EXCEPTION_MAP = {
     frida.ServerNotRunningError: BackendNotRunningError,
@@ -276,6 +278,33 @@ def _off_frida_main_loop(callback: Callable, thread_name: str) -> Callable:
     return handler
 
 
+# The agent's Frida.version is the version of the frida-server that injected it:
+# frida has no host-side API for a remote server's version, and
+# query_system_parameters() reports none on 17.x.
+_VERSION_PROBE_SOURCE = "rpc.exports = { fridaVersion: function () { return Frida.version; } };"
+
+
+def probe_agent_frida_version(session: Any) -> Optional[str]:
+    """The frida version running inside *session*'s target, or None on any failure.
+
+    The probe script is a few bytes, so it is safe on a 17.24.x server.
+    """
+    script = None
+    try:
+        script = session.create_script(_VERSION_PROBE_SOURCE, runtime="qjs")
+        script.load()
+        version = script.exports_sync.frida_version()
+        return version if isinstance(version, str) else None
+    except Exception:
+        return None
+    finally:
+        if script is not None:
+            try:
+                script.unload()
+            except Exception:
+                pass
+
+
 def _is_transient_attach_error(exc: BaseException) -> bool:
     """True for a transient attach failure worth retrying.
 
@@ -303,6 +332,7 @@ class FridaBackend(Backend):
         # (see frida_chunked_loader).
         self._remote_sessions: "weakref.WeakSet[Any]" = weakref.WeakSet()
         self._check_frida_compat()
+        self._notice_old_frida_minor()
 
     def _check_frida_compat(self) -> None:
         """Warn on a frida major mismatch; ``FRITAP_STRICT_FRIDA=1`` raises
@@ -321,6 +351,23 @@ class FridaBackend(Backend):
         if os.environ.get("FRITAP_STRICT_FRIDA") == "1":
             raise BackendInvalidArgumentError(msg)
         self._logger.warning(msg)
+
+    # One notice per process, however many backends are created.
+    _old_frida_notice_shown = False
+
+    def _notice_old_frida_minor(self, features: Optional[FridaFeatures] = None) -> None:
+        """INFO once when the local frida predates attach-time live hooks (17.28)."""
+        features = features or local_features()
+        if features.version is None or features.hooks_live_on_attach:
+            return
+        if FridaBackend._old_frida_notice_shown:
+            return
+        FridaBackend._old_frida_notice_shown = True
+        self._logger.info(
+            "frida %s detected; frida >= 17.28 makes hooks live as soon as they are "
+            "installed (see docs/troubleshooting/frida-versions.md)",
+            ".".join(map(str, features.version)),
+        )
 
     # Not device-first: the first positional is the *selector* (a bool or a
     # device id), not a device object — there is nothing to probe yet.
@@ -374,7 +421,39 @@ class FridaBackend(Backend):
     def attach(self, device: Any, target: str) -> Any:
         if target.isnumeric():
             return self._attach_with_retry(device, int(target))
-        return self._attach_with_retry(device, target)
+        app = self._find_installed_application(device, target)
+        if app is not None and app.pid:
+            self._logger.info("resolved package %s to pid %d (label '%s')",
+                              target, app.pid, getattr(app, "name", ""))
+            return self._attach_with_retry(device, app.pid)
+        try:
+            return self._attach_with_retry(device, target)
+        except frida.ProcessNotFoundError as exc:
+            if app is None:
+                raise
+            raise frida.ProcessNotFoundError(
+                f"app '{target}' is installed but not running; start it first "
+                f"or use -s to spawn it ({exc})"
+            ) from exc
+
+    def _find_installed_application(self, device: Any, identifier: str) -> Optional[Any]:
+        """The installed app whose package/bundle id is exactly ``identifier``, else None.
+
+        On Android frida names app processes by their display label, so attaching
+        by package name fails by name; the Application carries the package id and
+        the running pid (0 when not running). It gives the app's main pid only:
+        non-main processes (``:remote`` etc.) are covered by the Android process
+        discovery feature (agent_api/services/process_discovery.py). Local devices
+        keep the plain name lookup; any enumeration error falls back silently.
+        """
+        if getattr(device, "type", None) == "local":
+            return None
+        try:
+            apps = device.enumerate_applications(identifiers=[identifier])
+            return next((a for a in apps if getattr(a, "identifier", None) == identifier), None)
+        except Exception as exc:  # noqa: BLE001 - the name-based attach remains
+            self._logger.debug("enumerate_applications failed for %s: %s", identifier, exc)
+            return None
 
     @_wrap_frida_errors
     def spawn(self, device: Any, target: str, env: dict | None = None) -> tuple[Any, int]:
@@ -422,12 +501,41 @@ class FridaBackend(Backend):
     def create_script(self, process: Any, script_source: str, runtime: str = "qjs") -> Any:
         # Remote frida-server drops the connection on a message above ~128 KiB:
         # stage a large script through a bootstrap script.
-        if self._is_remote_session(process) and needs_chunked_load(script_source):
-            self._logger.debug(
-                "remote session: chunk-loading a %d-byte script", len(script_source.encode("utf-8")),
-            )
+        if self._should_chunk_load(process, script_source):
             return ChunkedLoadScript.create(process, script_source, runtime=runtime)
         return process.create_script(script_source, runtime=runtime)
+
+    def _should_chunk_load(self, session: Any, script_source: str) -> bool:
+        """Chunk-load only a large script on a remote server not known to be fixed.
+
+        frida-server 17.24.0-17.24.3 drops messages > 128 KiB (fixed in 17.25.0,
+        see frida_remote_limits); an unknown server version keeps chunking.
+        """
+        if not self._is_remote_session(session) or not needs_chunked_load(script_source):
+            return False
+        size = len(script_source.encode("utf-8"))
+        server_version = self._remote_server_version(session)
+        if features_from_version(server_version).server_large_messages:
+            self._logger.debug(
+                "remote frida-server %s accepts large messages: loading a %d-byte script directly",
+                server_version, size)
+            return False
+        self._logger.debug(
+            "remote frida-server version %s (not known >= %s): chunk-loading a %d-byte script",
+            server_version or "unknown", SERVER_LARGE_MESSAGES_VERSION, size)
+        return True
+
+    def _remote_server_version(self, session: Any) -> Optional[str]:
+        """The remote frida-server version for *session*, probed once and cached."""
+        cache = self.__dict__.setdefault("_remote_server_versions", weakref.WeakKeyDictionary())
+        try:
+            if session in cache:
+                return cache[session]
+        except TypeError:  # not weak-referenceable: probe without caching
+            return probe_agent_frida_version(session)
+        version = probe_agent_frida_version(session)
+        cache[session] = version
+        return version
 
     # Not device-first: the first positional is a frida Script.
     @_wrap_frida_errors(first_arg_is_device=False)

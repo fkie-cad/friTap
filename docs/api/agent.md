@@ -1,6 +1,6 @@
 # Using friTap from AI agents
 
-friTap ships an **agent API**: one registry of 16 tools that an AI agent (or
+friTap ships an **agent API**: one registry of 17 tools that an AI agent (or
 any script) can call to discover targets, run a live capture and read the
 decrypted traffic in small, token-budgeted pieces. The same tools are exposed
 four ways:
@@ -31,6 +31,21 @@ pip install 'fritap[mcp]'     # adds the MCP server (fritap mcp)
 Without the extra, `fritap mcp` prints
 `{"error": "mcp package not installed", "error_type": "missing_dependency", "hint": "pip install 'fritap[mcp]'", "exit_code": 2}`
 on stderr and exits with `2`.
+
+The extra installs the MCP Python SDK 2.x (`mcp>=2.3,<3`). `fritap mcp`
+serves both MCP protocol eras on stdio and on HTTP:
+
+| Client era | Protocol versions | How it connects |
+|------------|-------------------|-----------------|
+| Modern | `2026-07-28` | no handshake: optional `server/discover`, then requests carrying their version and capabilities in `_meta` (on HTTP also the `MCP-Protocol-Version` and `Mcp-Method`/`Mcp-Name` headers) |
+| Legacy | `2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25` | `initialize` handshake, as before |
+
+The SDK picks the era per connection (stdio) or per request (HTTP, from the
+`MCP-Protocol-Version` header). Tools, results, errors, progress,
+cancellation and the server `instructions` are the same in both. A modern
+`server/discover` result lists only the modern versions it accepts
+(`["2026-07-28"]`); legacy clients still negotiate their version through
+`initialize`.
 
 ## The tools
 
@@ -110,6 +125,15 @@ Discovery runs `su` commands on the device, so it is gated like
 tlsLibHunter's discovery support it fails with `missing_dependency`; pass a
 profile saved elsewhere to `start_capture` instead.
 
+`baseline` (seconds, 0..60, default 0) first samples the device while the app
+stays idle; sockets new afterwards rank first, so keep the app idle for the
+baseline and use it for `duration_s`. `probe: true` runs tlsLibHunter's binder
+probe first (attaches Frida to the app, launching it if needed) to find more
+delegates; a failing probe is skipped. `gaps` lists what the device did not let
+discovery see (`code`: `no_root`, `fd_visibility_incomplete`,
+`maps_unavailable`, `socket_table_unavailable`, `foreground_unavailable`;
+the device-supplied detail under `untrusted`).
+
 `list_supported_protocols` returns `fritap.capture_protocols/1`: per protocol
 its `name`, `category`, `platforms`, `capture_modes` and the `options` it
 accepts (e.g. `offsets`, `patterns`, `force_scan`, `library_scan`,
@@ -157,6 +181,13 @@ accepts (e.g. `offsets`, `patterns`, `force_scan`, `library_scan`,
 - **`also_package`** (Android device only, `--also-package`, up to 16): extra
   package names to spawn-gate and instrument, e.g. a delegate app. Each must
   be a valid package name and pass `--allow-target`.
+- **`include_shared_delegates`** (boolean, needs `profile`,
+  `--include-shared-delegates`): also attach the profile's running shared
+  system processes (GMS, Play Store, ...). They are never gated or
+  force-stopped; their keys go to `keys.log.shared` only, never into
+  `keys.log`, the `.tap` or the pcap, because they are not attributable to
+  the target. Refused with `forbidden` unless the server was started with
+  `--allow-shared-delegates`; their packages must pass `--allow-target` too.
 
 The result (`session_id`, `state`, `requested_backend`, `tap`, `session_dir`,
 `argv`) comes back
@@ -170,6 +201,18 @@ At most 4 sessions run at once (`limit_reached` otherwise).
 `protocols_in_use`, `idle_hooks`, per-protocol counters (`status`,
 `libraries`, `keys`, `data_events`, `data_bytes`, `other_events`, `errors`)
 and, when it ended, `exit_code`, `ended_by`, `detach_reason`, `stderr_tail`.
+
+**`hints`** (optional, additive): friTap's own next-step suggestions, folded
+from the child's `hint` stream records, each
+`{"code", "message", "suggestions", "next_tool"}`. `capture_status` and
+`stop_capture` carry it once the child emitted one (normally at teardown).
+Codes `no_keys` and `target_exited_early` mean an Android capture (`device`
+set, no `profile`) produced no TLS keys or the app exited right after start:
+the app most likely hands its TLS to another process (Gemini to the Google
+app). Act on `next_tool` (`discover_processes`): run it with `write_profile`,
+then `start_capture` again with that `profile`. `suggestions` are the matching
+shell commands for a human. The text is friTap-generated but embeds the target
+package you passed (escaped, length-capped).
 
 **Hooked is not in use.** With `protocols` omitted (`--protocol auto`) friTap
 installs the hooks of *every* protocol speculatively, e.g. the RC4 key hooks
@@ -521,6 +564,7 @@ conservative:
 |--------|-----------|---------|
 | `--root DIR` | q, mcp, serve | Sandbox root (default: cwd) |
 | `--allow-secrets` | q, mcp, serve | Allow key material (keylog export) |
+| `--allow-shared-delegates` | q, mcp, serve | Allow `start_capture` `include_shared_delegates: true` (shared system processes into `keys.log.shared`) |
 | `--max-response-bytes N` | q, mcp, serve | Cap on one JSON response (default 65536) |
 | `--allow-capture` | mcp, serve | Enable `start_capture` and `discover_processes` |
 | `--allow-target PATTERN` | mcp, serve | Allowed capture targets (repeatable) |
@@ -529,6 +573,8 @@ conservative:
 | `--host HOST` | mcp `--http`, serve | Bind address (default `127.0.0.1`) |
 | `--port PORT` | mcp `--http`, serve | Default 8765 (MCP) / 8766 (REST) |
 | `--token TOKEN` | mcp `--http`, serve | Require `Authorization: Bearer TOKEN` (REST: except `GET /healthz`); default `$FRITAP_API_TOKEN` |
+| `--allowed-origin ORIGIN` | mcp `--http` | Browser `Origin` allowed to call the server (repeatable); turns on Origin checks for a non-loopback `--host` (others get 403) |
+| `--allowed-host HOST[:PORT]` | mcp `--http` | Extra `Host` header value accepted when Origin checks are on (repeatable), e.g. the LAN IP of a `0.0.0.0` bind |
 
 Binding a non-loopback host without a token is refused (usage error, exit
 `2`). No CORS headers are sent.
@@ -581,9 +627,76 @@ fritap mcp --http --port 8765 --root ./captures
 Point clients that support streamable HTTP at `http://127.0.0.1:8765/mcp`
 with the header `Authorization: Bearer $FRITAP_API_TOKEN`.
 
+Sessions: modern (`2026-07-28`) requests are stateless, each POST stands
+alone and no `Mcp-Session-Id` is issued (capture tools pass their own
+`session_id` handles, so nothing depends on a transport session). A legacy
+client still gets an `initialize` session with an `Mcp-Session-Id`, kept in
+the server process's memory (behind a load balancer, legacy clients need
+sticky routing). friTap keeps this legacy
+session on purpose: the SDK's stateless legacy mode would no longer pass a
+client's cancellation to the running tool. Request bodies are limited to
+4 MiB (SDK default).
+
+`Host` and `Origin` checks (MCP spec 2025-11-25: servers must reject invalid
+Origins with 403; they apply to modern and legacy requests alike):
+
+- Loopback bind (default): `Host` must be a loopback name and `Origin`, when
+  present, a loopback origin (`http://localhost:*`, ...). Extra
+  `--allowed-origin` values are added.
+- Non-loopback bind with `--allowed-origin`: a request whose `Origin` is not
+  listed gets **403**, and `Host` must be the bind address with or without the
+  port (for `0.0.0.0`/`::`: this machine's host name, FQDN or a loopback name)
+  or an `--allowed-host` value; others get 421. Requests without an `Origin`
+  header (non-browser clients) are accepted.
+- Non-loopback bind without `--allowed-origin`: no `Host`/`Origin` checks
+  (bearer token only, as before); the server logs a warning recommending
+  `--allowed-origin`.
+
+```bash
+fritap mcp --http --host 0.0.0.0 --token "$FRITAP_API_TOKEN" \
+  --allowed-origin https://app.example --allowed-host 192.168.1.5:8765
+```
+
 MCP tool results carry the JSON document both as `structuredContent` and as a
 text block; errors set `isError: true` with the [error document](#error-model)
-as text. Tools are annotated `readOnlyHint` (non-mutating tools).
+as text. Each tool publishes its result schema (the `<tool>.result.json` under
+[`docs/api/schemas/`](#schemas)) as `outputSchema`, so clients can validate
+`structuredContent`.
+
+Every tool declares a `title` and explicit annotations (`readOnlyHint`,
+`destructiveHint`, `idempotentHint`, `openWorldHint`):
+
+| Tools | readOnly | destructive | idempotent | openWorld |
+|-------|:--------:|:-----------:|:----------:|:---------:|
+| read tools, `list_supported_protocols`, `list_sessions` | yes | | yes | |
+| `list_devices`, `list_apps`, `capture_status` | yes | | yes | yes |
+| `export` (`overwrite: true` replaces a file) | | yes | yes | |
+| `mark_phase` (appends a marker) | | | | |
+| `discover_processes` (`probe` launches the app, `write_profile` replaces a file) | | yes | | yes |
+| `start_capture` | | yes | | yes |
+| `stop_capture` | | yes | yes | yes |
+
+Without `--allow-capture`, `tools/list` omits the capture tools
+(`start_capture`, `capture_status`, `stop_capture`, `mark_phase`,
+`list_sessions`, `discover_processes`). Called anyway, `start_capture` and
+`discover_processes` are still refused with `forbidden`; the others have no
+session to act on. The server's `instructions` (in the `initialize` and
+`server/discover` results) tell the agent to start with `get_digest` and
+that capture needs `--allow-capture`.
+
+Progress and cancellation (stdio and HTTP): a `tools/call` whose
+`_meta.progressToken` is set gets `notifications/progress` from tools that
+report progress (monotonically increasing `progress`, with `total` and a
+`message` when known). Today that is `discover_processes`: seconds waited of
+the planned run (probe + baseline + sampling), about once a second. Cancelling
+a running call (`notifications/cancelled` on stdio and legacy HTTP; on modern
+HTTP the client closes the request's response stream) ends the request at
+once, without a response, and asks the tool to stop; `discover_processes` stops at its next wait (within about a
+second) and no profile is written. Tools without such checks finish in the
+background and their result is dropped. Handlers see this through
+`ToolContext.report_progress(done, total, message)` and `ToolContext.cancelled`
+(`ToolContext.call` is a `CallControl`); outside MCP both are no-ops, and a
+handler that notices cancellation raises the `cancelled` error.
 
 ### REST
 
@@ -682,6 +795,7 @@ the call to make first. Some errors add fields (`position` for `bad_filter`,
 | `runtime_error` | Unexpected failure inside a tool | 1 | 500 |
 | `missing_dependency` | `fritap mcp` without the `mcp` package (exit 2); `discover_processes` without tlsLibHunter discovery (exit 1) | 2 / 1 | 500 |
 | `discovery_failed` | `discover_processes` failed on the device (adb, `su`, malformed profile) | 1 | 500 |
+| `cancelled` | The client cancelled the call (MCP `notifications/cancelled`); the result is not delivered | 1 | 500 |
 
 `fritap q` prints the error document on **stdout** and exits with its
 `exit_code` (`0` success, `2` usage/policy errors, `1` runtime errors). REST

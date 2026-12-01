@@ -18,6 +18,9 @@
 // unchanged, keeping 7.1.0's class-init behaviour for ordinary classes.
 //
 // Pure module (no frida globals at import time) so it is unit-testable in node.
+//
+// Upstream status: https://github.com/frida-packages/frida-java-bridge/issues/422
+// (candidate fix PR #424, unmerged as of 2026-11-29).
 
 /** Field name/signature frida-java-bridge's ensureClassInitialized() looks up. */
 const CLASS_INIT_PROBE_FIELD = "x";

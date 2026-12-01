@@ -37,6 +37,36 @@
         "null"
       ]
     },
+    "hints": {
+      "description": "friTap's next-step suggestions (present only when it made one). Codes no_keys / target_exited_early: the app likely hands its TLS to another process; call next_tool (discover_processes with write_profile), then start_capture with that profile.",
+      "items": {
+        "properties": {
+          "code": {
+            "description": "no_keys | target_exited_early (open set).",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "next_tool": {
+            "description": "The agent tool that acts on this hint, e.g. discover_processes; null if none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suggestions": {
+            "description": "Suggested shell commands (friTap CLI / tlslibhunter).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
     "hook_status": {
       "description": "attached once any protocol's hooks attached (not proof of traffic; see protocols_in_use).",
       "enum": [

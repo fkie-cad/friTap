@@ -148,9 +148,11 @@ class CaptureWizard:
 
         self._screen.app.push_screen(TargetModeModal(), callback=_on_result)
 
-    def _apply_target(self, display_name: str, frida_target: str, is_spawn: bool) -> None:
+    def _apply_target(
+        self, display_name: str, frida_target: str, is_spawn: bool, package: str = "",
+    ) -> None:
         """Delegate to MainScreen._apply_target()."""
-        self._screen._apply_target(display_name, frida_target, is_spawn)
+        self._screen._apply_target(display_name, frida_target, is_spawn, package=package)
 
     def _step_4_select_target(self) -> None:
         """Step 4: Select target (process list or spawn input)."""
@@ -160,27 +162,29 @@ class CaptureWizard:
         state = self._screen._get_state()
 
         if self._target_mode == "attach":
+            modal = ProcessSelectModal(
+                device_id=state.device_id,
+                device_type=state.device_type,
+            )
+
             def _on_attach(result) -> None:
                 if result is None:
                     self._step_3_target_mode()
                     return
                 display_name, frida_target, is_pid = result
-                self._apply_target(display_name, frida_target, is_spawn=False)
+                self._apply_target(display_name, frida_target, is_spawn=False,
+                                   package=modal.selected_identifier)
                 self._step_5_capture_mode()
 
-            self._screen.app.push_screen(
-                ProcessSelectModal(
-                    device_id=state.device_id,
-                    device_type=state.device_type,
-                ),
-                callback=_on_attach,
-            )
+            self._screen.app.push_screen(modal, callback=_on_attach)
         else:
             def _on_spawn(target: Optional[str]) -> None:
                 if target is None:
                     self._step_3_target_mode()
                     return
-                self._apply_target(target, target, is_spawn=True)
+                from .discovery_guidance import spawn_target_package
+                self._apply_target(target, target, is_spawn=True,
+                                   package=spawn_target_package(target))
                 self._step_5_capture_mode()
 
             self._screen.app.push_screen(

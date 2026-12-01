@@ -203,12 +203,35 @@ class TeardownMixin:
     def _detach_agent_gracefully(self) -> None:
         """Step 2: the bounded graceful_detach RPCs (main and child agents at once), then render the main report."""
         self._detach_all_agents_gracefully(self._detach_timeout())
+        try:
+            self._log_agent_detach_reports()
+        except Exception:  # noqa: BLE001 - rendering must not break teardown
+            self.logger.debug("detach report rendering failed", exc_info=True)
+
+    def _log_agent_detach_reports(self) -> None:
+        """Render the main report; when there is none, the child reports (one line each) instead."""
+        from ..detach_report import log_child_detach_reports, log_detach_report
         if self._graceful_detach_outcome == self.GRACEFUL_OK:
-            from ..detach_report import log_detach_report
-            try:
-                log_detach_report(self.logger, self.detach_report)
-            except Exception:  # noqa: BLE001 - rendering must not break teardown
-                self.logger.debug("detach report rendering failed", exc_info=True)
+            log_detach_report(self.logger, self.detach_report)
+            return
+        log_child_detach_reports(self.logger, self._child_detach_report_entries())
+
+    @property
+    def _reported_child_agents(self) -> "list[_ChildAgent]":
+        """Child agents whose graceful_detach returned a report; kept after _child_agents is cleared."""
+        return self.__dict__.setdefault("_reported_child_agents_list", [])
+
+    def _child_detach_report_entries(self) -> "list[tuple[dict, dict]]":
+        """``(process_origin, report)`` of every child agent that returned a detach report."""
+        return [(self._child_origin(child), child.detach_report)
+                for child in list(self._reported_child_agents)]
+
+    def _child_origin(self, child) -> dict:
+        """The registered origin of *child*'s pid, else ``{pid, process: None, role: child}``."""
+        registered = self.origin_for_pid(child.pid) if child.pid is not None else None
+        registered = registered or {}
+        return {"pid": child.pid, "process": registered.get("process"),
+                "role": registered.get("role") or self.DEFAULT_CHILD_ROLE}
 
     def _emit_detach_report(self) -> None:
         """Emit the detach report (or why there is none) to the still-open outputs.
@@ -226,6 +249,15 @@ class TeardownMixin:
             self._event_bus.emit(DetachReportEvent(report=report, status=status))
         except Exception:  # noqa: BLE001 - never break teardown
             self.logger.debug("detach report emit failed", exc_info=True)
+        self._emit_child_detach_reports()
+
+    def _emit_child_detach_reports(self) -> None:
+        """One DetachReportEvent per child agent report, tagged with the child's process_origin."""
+        for origin, report in self._child_detach_report_entries():
+            try:
+                self._event_bus.emit(DetachReportEvent(report=report, process_origin=origin))
+            except Exception:  # noqa: BLE001 - never break teardown
+                self.logger.debug("child detach report emit failed", exc_info=True)
 
     def _child_agents_snapshot(self) -> "list[_ChildAgent]":
         with self._child_agents_lock:
@@ -289,7 +321,15 @@ class TeardownMixin:
             return self.GRACEFUL_FAILED
         from ..detach_report import summary_line
         self.logger.debug("child pid %s: %s", child.pid, summary_line(result.get("report")))
+        self._keep_child_detach_report(child, result.get("report"))
         return self.GRACEFUL_OK
+
+    def _keep_child_detach_report(self, child, report) -> None:
+        """Store a child's DetachReport dict on its record for the detach report event and CLI line."""
+        if not isinstance(report, dict):
+            return
+        child.detach_report = report
+        self._reported_child_agents.append(child)
 
     # Bound for the unloads of all child agents together. They start alongside
     # the main agent's unload (its own 5 s bound), so both bounds overlap.
@@ -737,6 +777,8 @@ class TeardownMixin:
         if self.process:
             self._detach_with_cli_timeout()
         self._hint_if_no_library_detected()
+        # Normally already emitted by close_output_handlers (once-guarded).
+        self._emit_discovery_hint()
 
     def _release_plugins_and_scan_engine(self) -> None:
         """Unload the script plugins, then close the memory-scan engine."""

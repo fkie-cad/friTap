@@ -99,7 +99,9 @@ fi
 build_one() {
     local entry="$1" out="$2" label="$3"
     echo "[compile_agent.sh] rebuilding $out from $entry ($label)"
-    "$FRIDA_COMPILE" "$entry" -o "$out"
+    # -S/--no-source-maps: frida-compile >= 19.0.6 embeds the source map in the
+    # bundle by default (+~60% size); keep the historical map-less bundle.
+    "$FRIDA_COMPILE" "$entry" -o "$out" -S
     echo "[compile_agent.sh] done. $label: $(wc -c < "$out") bytes"
 }
 

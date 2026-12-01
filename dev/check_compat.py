@@ -5,7 +5,9 @@ Asserts the invariants that prevent silent frida-major bumps (issue #63):
 
   1. friTap MAJOR (friTap/about.py) and frida lower-bound major
      (requirements.txt) are listed in compat.yml.
-  2. The frida pin shape is `frida>=N.x.y,<(N+1).0.0` (strict cap).
+  2. The frida pin shape is `frida>=N.x.y,<(N+1).0.0` (strict cap),
+     optionally with `!=` exclusions of known-broken releases between the
+     floor and the cap (e.g. `frida>=17.0.0,!=17.16.4,<18.0.0`).
   3. If this commit changed the frida major in requirements.txt
      without changing the friTap major in about.py, the script fails.
 
@@ -29,8 +31,13 @@ COMPAT = REPO_ROOT / "compat.yml"
 
 
 _VERSION_RE = re.compile(r'__version__\s*=\s*"([^"]+)"')
+# Optional `!=` clauses exclude individual broken releases (`!=17.16.4`) or a
+# whole minor (`!=17.17.*`) without changing the floor/cap shape.
+_FRIDA_EXCLUSION = r"\s*,\s*!=\s*\d+\.\d+(?:\.\d+|\.\*)?"
 _FRIDA_PIN_RE = re.compile(
-    r"^frida\s*>=\s*(\d+)\.\d+\.\d+\s*,\s*<\s*(\d+)\.\d+\.\d+\s*$",
+    r"^frida\s*>=\s*(\d+)\.\d+\.\d+"
+    rf"(?:{_FRIDA_EXCLUSION})*"
+    r"\s*,\s*<\s*(\d+)\.\d+\.\d+\s*$",
     re.MULTILINE,
 )
 _FRIDA_LOWER_RE = re.compile(r"^frida\s*>=\s*(\d+)\.", re.MULTILINE)
@@ -51,7 +58,8 @@ def _strip_markers(text: str) -> str:
 def _frida_bounds_from_requirements(text: str) -> tuple[int, int]:
     """Return (lower_major, upper_major) parsed from the strict-cap pin(s).
 
-    Fails loudly if the pin shape isn't `frida>=N.x.y,<M.x.y` — uncapped
+    Fails loudly if the pin shape isn't `frida>=N.x.y,<M.x.y` (optionally with
+    `!=` exclusions between the two bounds) — uncapped
     pins are exactly the failure mode this guard exists to prevent. The pin
     may be split across marker-gated branches, which must agree on the lower
     major; the widest cap is then canonical.

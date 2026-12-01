@@ -116,3 +116,33 @@ def test_log_detach_report_agent_warn_error_at_warning_rest_at_debug():
     for msg in ("[agent:info] i", "[agent:debug] d", "[agent:trace] t",
                 "[agent] 1 further teardown log line(s) dropped"):
         assert by_msg[msg] == logging.DEBUG
+
+
+# --- child agent report lines -------------------------------------------------
+
+def test_child_report_line_counts_ok_steps():
+    from friTap.detach_report import child_report_line
+    report = {"steps": [{"name": "a", "ok": True}, {"name": "b", "ok": False}]}
+    origin = {"pid": 7, "process": "app:remote", "role": "delegate"}
+    assert child_report_line(origin, report) == (
+        "Child agent detach: app:remote (delegate, pid 7): 1/2 steps ok")
+
+
+def test_child_report_line_without_report_or_origin():
+    from friTap.detach_report import child_report_line
+    assert child_report_line(None, None) == "Child agent detach: ? (?, pid ?): no detach report"
+
+
+def test_child_report_line_escapes_control_characters():
+    from friTap.detach_report import child_report_line
+    line = child_report_line({"pid": 1, "process": "evil\x1b[2J", "role": "child"}, {"steps": []})
+    assert "\x1b" not in line
+
+
+def test_log_child_detach_reports_logs_one_info_line_each():
+    from unittest.mock import MagicMock
+
+    from friTap.detach_report import log_child_detach_reports
+    logger = MagicMock()
+    log_child_detach_reports(logger, [({"pid": 1}, {"steps": []}), ({"pid": 2}, None)])
+    assert logger.info.call_count == 2

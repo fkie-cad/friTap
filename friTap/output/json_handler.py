@@ -9,6 +9,7 @@ import threading
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
 
+from ..events import MAIN_PROCESS_ROLE
 from .base import OutputHandler
 from .key_material import apply_key_material_policy
 
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
         DetachReportEvent,
         ErrorEvent,
         EventBus,
+        HintEvent,
         KeylogEvent,
         LibraryDetectedEvent,
         SessionEvent,
@@ -38,6 +40,11 @@ _DOCUMENT_ORDER = [
     "statistics",
 ]
 _STREAM_KEYS = ["ssl_sessions", "connections", "key_extractions"]
+
+
+def _is_main_origin(origin: Optional[dict]) -> bool:
+    """True for an event without an origin or from the main target (role MAIN_PROCESS_ROLE)."""
+    return not origin or origin.get("role") == MAIN_PROCESS_ROLE
 
 
 def _new_values(session_info: dict) -> dict:
@@ -93,6 +100,7 @@ class JsonOutputHandler(OutputHandler):
             DatalogEvent,
             DetachReportEvent,
             ErrorEvent,
+            HintEvent,
             KeylogEvent,
             LibraryDetectedEvent,
             SessionEvent,
@@ -104,6 +112,7 @@ class JsonOutputHandler(OutputHandler):
         event_bus.subscribe(ErrorEvent, self.on_error)
         event_bus.subscribe(LibraryDetectedEvent, self._on_library)
         event_bus.subscribe(DetachReportEvent, self._on_detach_report)
+        event_bus.subscribe(HintEvent, self._on_hint)
 
     def _join_shared_document(self) -> None:
         """Open (first session) or join (later session) the document for this path."""
@@ -226,10 +235,38 @@ class JsonOutputHandler(OutputHandler):
         """
         if self._writer is None or self._auxiliary:
             return
+        if not _is_main_origin(event.process_origin):
+            self._add_child_detach_report(event)
+            return
         with self._lock:
             self._writer.add_value_key("detach_report", event.report)
             if event.report is None and event.status:
                 self._writer.add_value_key("detach_report_status", event.status)
+
+    def _add_child_detach_report(self, event: "DetachReportEvent") -> None:
+        """Append a child agent's report to ``child_detach_reports`` (the main one stays in ``detach_report``)."""
+        entry = {"process_origin": event.process_origin, "report": event.report,
+                 "status": event.status}
+        with self._lock:
+            reports = list(self._writer.data.get("child_detach_reports") or [])
+            reports.append(entry)
+            self._writer.add_value_key("child_detach_reports", reports)
+
+    def _on_hint(self, event: "HintEvent") -> None:
+        """Append a friTap hint to the top-level ``hints`` array (added on the first hint).
+
+        The target session's document only, like the detach report.
+        """
+        if self._writer is None or self._auxiliary:
+            return
+        record = {"timestamp": event.timestamp, "code": event.code,
+                  "message": event.message, "suggestions": list(event.suggestions)}
+        with self._lock:
+            hints = self._data.get("hints")
+            if hints is None:
+                hints = []
+                self._writer.add_value_key("hints", hints)
+            hints.append(record)
 
     def close(self) -> None:
         """Finalize and release the shared document. Idempotent.

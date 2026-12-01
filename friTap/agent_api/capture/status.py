@@ -42,6 +42,20 @@ CLEAN_EXIT_CODES = frozenset({EXIT_OK, EXIT_TARGET_DETACHED})
 MAX_ERRORS_PER_PROTOCOL = 20
 MAX_ERROR_CHARS = 300
 
+#: ``hint`` records kept per capture, and caps on their friTap-generated text
+#: (which embeds the user-supplied package name).
+MAX_HINTS = 5
+MAX_HINT_MESSAGE_CHARS = 600
+MAX_HINT_SUGGESTIONS = 6
+MAX_HINT_SUGGESTION_CHARS = 300
+
+#: The agent tool that acts on a hint code (``next_tool``).
+NEXT_TOOL_BY_HINT_CODE = {
+    "no_keys": "discover_processes",
+    "target_exited_early": "discover_processes",
+    "spawn_timeout": "discover_processes",
+}
+
 
 @dataclass
 class ProtocolStats:
@@ -92,6 +106,7 @@ class StatusTracker:
         self.reported_end: Optional[str] = None
         self.records = 0
         self.protocols: dict[str, ProtocolStats] = {}
+        self.hints: list[dict[str, Any]] = []
         self._handlers: dict[str, Callable[[dict], None]] = {
             "stream_start": self._on_stream_start,
             "library": self._on_library,
@@ -100,6 +115,7 @@ class StatusTracker:
             "error": self._on_error,
             "usage_error": self._on_usage_error,
             "detach": self._on_detach,
+            "hint": self._on_hint,
             "stream_end": self._on_stream_end,
             **{kind: self._on_activity for kind in ACTIVITY_RECORD_TYPES},
         }
@@ -165,6 +181,10 @@ class StatusTracker:
     def _on_detach(self, record: dict) -> None:
         self.detach_reason = _short(record.get("reason")) or "detached"
 
+    def _on_hint(self, record: dict) -> None:
+        if len(self.hints) < MAX_HINTS:
+            self.hints.append(_hint(record))
+
     def _on_stream_end(self, record: dict) -> None:
         self.exit_code = record.get("exit_code")
         reported = record.get("ended_by")
@@ -227,6 +247,8 @@ class StatusTracker:
             doc["detach_reason"] = self.detach_reason
         if self.error:
             doc["error"] = dict(self.error)
+        if self.hints:
+            doc["hints"] = [dict(hint) for hint in self.hints]
         return doc
 
 
@@ -247,9 +269,24 @@ def _runtime_error(record: dict) -> dict[str, Any]:
     return error
 
 
-def _short(value: Any) -> str:
+def _short(value: Any, limit: int = MAX_ERROR_CHARS) -> str:
     text = "" if value is None else str(value)
-    return text if len(text) <= MAX_ERROR_CHARS else text[:MAX_ERROR_CHARS] + "..."
+    return text if len(text) <= limit else text[:limit] + "..."
+
+
+def _hint(record: dict) -> dict[str, Any]:
+    """A capped ``{code, message, suggestions, next_tool}`` from a ``hint`` record."""
+    code = _short(record.get("code"), 64)
+    suggestions = record.get("suggestions")
+    if not isinstance(suggestions, list):
+        suggestions = []
+    return {
+        "code": code,
+        "message": _short(record.get("message"), MAX_HINT_MESSAGE_CHARS),
+        "suggestions": [_short(item, MAX_HINT_SUGGESTION_CHARS)
+                        for item in suggestions[:MAX_HINT_SUGGESTIONS]],
+        "next_tool": NEXT_TOOL_BY_HINT_CODE.get(code),
+    }
 
 
 __all__ = [

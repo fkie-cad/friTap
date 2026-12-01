@@ -230,6 +230,8 @@ class SessionManager:
         # Remote only: the frida-server version feeds the 17.24.0-17.24.3
         # "> 128 KiB message closes the link" hint.
         logger.note_remote_frida_server_version()
+        # -m only: cache "is Android?" now, so the teardown discovery hint needs no Frida call.
+        logger._prewarm_android_target_cache()
 
         self._register_child_handler(logger)
         profile_capture = self._profile_capture_or_abort(logger)

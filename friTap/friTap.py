@@ -56,6 +56,7 @@ from .cli_errors import (  # noqa: F401 - re-exported for callers and tests
     _report_transport_error,
     _report_unexpected_error,
     _script_load_timeout_hints,
+    _spawn_timeout_hints,
     _unexpected_error_line,
 )
 from .cli_options import (  # noqa: F401 - re-exported for callers and tests
@@ -701,11 +702,28 @@ def _add_profile_capture_arguments(args):
                       help="Android (-m): run tlsLibHunter process discovery for <seconds> "
                            "(use the app meanwhile), then capture as with --profile. "
                            "Needs tlsLibHunter with discovery support.")
+    args.add_argument("--discover-baseline", metavar="<seconds>", type=float, required=False,
+                      default=None, dest="discover_baseline",
+                      help="With --discover: first sample <seconds> while the app stays idle, "
+                           "then use it; sockets that are new after the baseline rank first "
+                           "(e.g. --discover 30 --discover-baseline 5).")
+    args.add_argument("--discover-probe", action="store_true", required=False, default=False,
+                      dest="discover_probe",
+                      help="With --discover: first attach tlsLibHunter's binder probe to the "
+                           "running app (launched if needed) to find delegate apps dumpsys "
+                           "misses; a failing probe is skipped. The app is force-stopped "
+                           "afterwards when friTap spawns it (-s).")
     args.add_argument("--also-package", metavar="<package>", action="append",
                       required=False, default=None, dest="also_package",
                       help="Android (-m): also spawn-gate and instrument this package "
                            "(repeatable), e.g. a delegate app that carries the target's "
                            "traffic.")
+    args.add_argument("--include-shared-delegates", action="store_true", required=False,
+                      default=False, dest="include_shared_delegates",
+                      help="With --profile/--discover: also attach the running shared system "
+                           "processes (GMS, Play Store, ...). They serve many apps, so their "
+                           "keys go to <keylog>.shared (needs -k), never into the main keylog "
+                           "or pcap. They are never gated or force-stopped.")
 
 
 def _validate_profile_capture_options(parsed, parser):
@@ -714,6 +732,8 @@ def _validate_profile_capture_options(parsed, parser):
                                           ("--discover", parsed.discover),
                                           ("--also-package", parsed.also_package))
                  if value is not None]
+    _validate_discover_extras(parsed, parser)
+    _validate_shared_delegates(parsed, parser)
     if not requested:
         return
     if not parsed.mobile:
@@ -723,6 +743,26 @@ def _validate_profile_capture_options(parsed, parser):
     if parsed.discover is not None and parsed.discover <= 0:
         parser.error("--discover needs a positive number of seconds")
     _validate_also_packages(parsed.also_package or (), parser)
+
+
+def _validate_shared_delegates(parsed, parser):
+    """--include-shared-delegates needs --profile or --discover (only a profile names shared processes)."""
+    if not getattr(parsed, "include_shared_delegates", False):
+        return
+    if parsed.profile is None and parsed.discover is None:
+        parser.error("--include-shared-delegates requires --profile or --discover")
+
+
+def _validate_discover_extras(parsed, parser):
+    """--discover-baseline/--discover-probe need --discover; the baseline must be >= 0."""
+    baseline = getattr(parsed, "discover_baseline", None)
+    extras = [flag for flag, given in (("--discover-baseline", baseline is not None),
+                                       ("--discover-probe", getattr(parsed, "discover_probe", False)))
+              if given]
+    if extras and parsed.discover is None:
+        parser.error(f"{', '.join(extras)} requires --discover")
+    if baseline is not None and baseline < 0:
+        parser.error("--discover-baseline needs a number of seconds >= 0")
 
 
 def _validate_also_packages(packages, parser):
@@ -1570,7 +1610,10 @@ def _run_capture_session(parsed, logger, special_logger, install_lsass_hook):
         _note_stream_runtime_error(e)
     except BackendTimedOutError as te:
         logger.error(f"TimeOutError: {te}")
-        _note_stream_runtime_error(te)
+        hint_lines = _spawn_timeout_hints(str(te), parsed)
+        for line in hint_lines:
+            special_logger.info(line)
+        _note_stream_runtime_error(te, hint_lines or None)
     except BackendProcessNotFoundError as pe:
         logger.error(f"ProcessNotFoundError: {pe}")
         _note_stream_runtime_error(pe)

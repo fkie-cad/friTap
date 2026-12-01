@@ -256,3 +256,105 @@ class TestDiscoveryAbort:
             manager._profile_capture_or_abort(mock.Mock())
         message = manager._abort_startup.call_args.args[2]
         assert "Cannot use the discovery profile" in message and "discovery failed" in message
+
+
+class TestDiscoverExtrasFlags:
+    @pytest.mark.parametrize("argv", [
+        ["-m", "--discover-baseline", "5", "app"],
+        ["-m", "--discover-probe", "app"],
+        ["--discover-probe", "app"],
+        ["-m", "--discover", "10", "--discover-baseline", "-1", "app"],
+    ])
+    def test_invalid_extras_exit(self, argv):
+        parser = cli.build_capture_parser()
+        with pytest.raises(SystemExit):
+            cli._validate_profile_capture_options(parser.parse_args(argv), parser)
+
+    def test_valid_extras_pass_and_reach_config(self):
+        parser = cli.build_capture_parser()
+        parsed = parser.parse_args(["-m", "--discover", "30", "--discover-baseline", "5",
+                                    "--discover-probe", TARGET])
+        cli._validate_profile_capture_options(parsed, parser)
+        device = FriTapConfig.from_legacy_params(app=TARGET).device
+        _apply_profile_flags(device, parsed)
+        assert device.discover_baseline == 5.0 and device.discover_probe is True
+
+    def test_extras_default_off(self):
+        device = FriTapConfig.from_legacy_params(app=TARGET).device
+        _apply_profile_flags(device, _parse(["-m", "--discover", "5", TARGET]))
+        assert device.discover_baseline == 0.0 and device.discover_probe is False
+
+
+def _device_config(**overrides):
+    fields = dict(profile_path=None, discover_seconds=20.0, discover_baseline=0.0,
+                  discover_probe=False, also_packages=[])
+    return SimpleNamespace(**{**fields, **overrides})
+
+
+class TestResolveProfileDiscovery:
+    def test_passes_baseline_and_phase_cue(self, monkeypatch, profile, caplog):
+        discover = mock.Mock(return_value=profile)
+        monkeypatch.setattr(pc, "discover_profile", discover)
+        assert pc.resolve_profile(_device_config(discover_baseline=5.0), TARGET, "S") is profile
+        args, kwargs = discover.call_args
+        assert args == ("S", TARGET, 20.0)
+        assert kwargs["baseline"] == 5.0 and kwargs["probe"] is None
+        with caplog.at_level(logging.INFO, logger="friTap.profile_capture"):
+            kwargs["on_phase"]("baseline")
+            kwargs["on_phase"]("interact")
+        assert f"Keep {TARGET} idle for 5 s" in caplog.text
+        assert f"Use {TARGET} now for 20 s (send a prompt / reload)" in caplog.text
+
+    def test_probe_result_is_passed_to_discovery(self, monkeypatch, profile):
+        discover = mock.Mock(return_value=profile)
+        probe = mock.Mock(return_value="PROBE")
+        monkeypatch.setattr(pc, "discover_profile", discover)
+        monkeypatch.setattr(pc, "run_discovery_probe", probe)
+        pc.resolve_profile(_device_config(discover_probe=True), TARGET, "S", device="DEV")
+        probe.assert_called_once_with("DEV", TARGET, 20.0, serial="S")
+        assert discover.call_args.kwargs["probe"] == "PROBE"
+
+    def test_failed_probe_continues_without_it(self, monkeypatch, profile):
+        discover = mock.Mock(return_value=profile)
+        monkeypatch.setattr(pc, "discover_profile", discover)
+        monkeypatch.setattr(pc, "run_discovery_probe", mock.Mock(return_value=None))
+        pc.resolve_profile(_device_config(discover_probe=True), TARGET, "S")
+        assert discover.call_args.kwargs["probe"] is None
+
+    def test_no_probe_without_flag(self, monkeypatch, profile):
+        monkeypatch.setattr(pc, "discover_profile", mock.Mock(return_value=profile))
+        probe = mock.Mock()
+        monkeypatch.setattr(pc, "run_discovery_probe", probe)
+        pc.resolve_profile(_device_config(), TARGET, "S")
+        probe.assert_not_called()
+
+
+class TestStopAfterProbe:
+    @pytest.mark.parametrize("probe,spawn,expected", [
+        (True, True, [f"am force-stop {TARGET}"]),
+        (True, False, []),
+        (False, True, []),
+    ])
+    def test_force_stop_only_when_probed_and_spawning(self, probe, spawn, expected):
+        shell = mock.Mock(return_value="")
+        pc.stop_after_probe(_device_config(discover_probe=probe), spawn, TARGET, shell)
+        assert [c.args[0] for c in shell.call_args_list] == expected
+
+    def test_for_logger_force_stops_after_probe(self, monkeypatch, profile):
+        shell = mock.Mock(return_value="")
+        monkeypatch.setattr(pc, "make_adb_shell", lambda serial: shell)
+        monkeypatch.setattr(pc, "resolve_profile", mock.Mock(return_value=profile))
+        device_config = _device_config(discover_probe=True)
+        device_config.profile_capture_requested = True
+        ssl_logger = SimpleNamespace(mobile="S", spawn=True, target_app=TARGET, device="DEV",
+                                     _config=SimpleNamespace(device=device_config))
+        workflow = pc.ProfileCaptureWorkflow.for_logger(ssl_logger)
+        assert workflow.profile is profile
+        pc.resolve_profile.assert_called_once_with(device_config, TARGET, "S", "DEV")
+        assert shell.call_args_list[0].args[0] == f"am force-stop {TARGET}"
+
+
+def test_summary_lists_discovery_gaps():
+    doc = {**GEMINI_PROFILE, "gaps": [{"code": "no_root", "detail": "su not found"}]}
+    lines = pc.summary_lines(profile_from_dict(doc), [TARGET])
+    assert lines[-1] == "discovery incomplete: no_root (su not found)"

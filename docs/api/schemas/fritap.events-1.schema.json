@@ -12,11 +12,12 @@
     "type": {
       "type": "string",
       "minLength": 1,
-      "description": "Record kind. Envelope records: `stream_start`, `stream_end`, `usage_error`, and the closing runtime `error` record (no `event` field). Event kinds: `keylog`, `data`, `session`, `library`, `console`, `error`, `detach` (explicit names) and the snake_case of any other event class, e.g. `instrument`, `platform_report`, `script_loaded`, `socket_trace`, `ohttp`, `message`, `anti_tamper_detected`, `live_ready`.",
+      "description": "Record kind. Envelope records: `stream_start`, `stream_end`, `usage_error`, and the closing runtime `error` record (no `event` field). Event kinds: `keylog`, `data`, `session`, `library`, `console`, `error`, `detach`, `hint` (explicit names; `hint` = a friTap next-step suggestion with `code`, `message`, `suggestions`) and the snake_case of any other event class, e.g. `instrument`, `platform_report`, `script_loaded`, `socket_trace`, `ohttp`, `message`, `anti_tamper_detected`, `live_ready`. `shared_delegate_keylog` / `shared_delegate_data` (only with `--include-shared-delegates`) come from shared system processes and are not attributable to the target; keylog redaction applies to them too.",
       "examples": [
         "stream_start", "stream_end", "usage_error", "keylog", "data", "session",
         "library", "console", "error", "detach", "instrument", "platform_report",
-        "script_loaded", "socket_trace", "ohttp", "message"
+        "script_loaded", "socket_trace", "ohttp", "message", "hint",
+        "shared_delegate_keylog", "shared_delegate_data"
       ]
     },
     "timestamp": {
@@ -39,11 +40,11 @@
     },
     "process_origin": {
       "type": "object",
-      "description": "Additive, multi-process captures only: the process the event came from. Absent when the host stamped no origin. `role` is `target` for the main target, `child`/`spawn` for gated processes, or a discovery-profile role (`sibling`, `delegate`, `sdk_sandbox`).",
+      "description": "Additive, multi-process captures only: the process the event came from. Absent when the host stamped no origin. `role` is `target` for the main target, `child`/`spawn` for gated processes, or a discovery-profile role (`sibling`, `delegate`, `sdk_sandbox`; `shared_system` only with `--include-shared-delegates`).",
       "properties": {
         "pid": {"type": ["integer", "null"]},
         "process": {"type": ["string", "null"]},
-        "role": {"type": ["string", "null"], "examples": ["target", "child", "spawn", "delegate"]}
+        "role": {"type": ["string", "null"], "examples": ["target", "child", "spawn", "delegate", "shared_system"]}
       },
       "additionalProperties": true
     }
@@ -75,7 +76,7 @@
       }
     },
     {
-      "if": {"properties": {"type": {"const": "keylog"}}, "required": ["type"]},
+      "if": {"properties": {"type": {"enum": ["keylog", "shared_delegate_keylog"]}}, "required": ["type"]},
       "then": {
         "if": {"required": ["redacted"]},
         "then": {"$ref": "#/$defs/keylog_redacted"},
@@ -83,7 +84,7 @@
       }
     },
     {
-      "if": {"properties": {"type": {"const": "data"}}, "required": ["type"]},
+      "if": {"properties": {"type": {"enum": ["data", "shared_delegate_data"]}}, "required": ["type"]},
       "then": {"$ref": "#/$defs/data"}
     }
   ],
