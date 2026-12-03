@@ -51,6 +51,7 @@ setup(
             "pytest-cov>=4.0",
             "pytest-mock>=3.10",
             "pytest-timeout>=2.1",
+            "PyYAML>=6.0",  # dev/check_compat.py is imported by the unit suite.
             "ruff>=0.1.0",
         ],
         # Optional protobuf decoding backends: schema decoding (.proto/.desc via

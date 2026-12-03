@@ -1,5 +1,6 @@
 """Unit tests for the frida pin-shape guard in dev/check_compat.py."""
 
+import ast
 import importlib.util
 import os
 import sys
@@ -25,6 +26,17 @@ def _load_module():
 
 
 cc = _load_module()
+
+
+def test_dev_extra_declares_pyyaml():
+    with open(os.path.join(_REPO_ROOT, "setup.py"), encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    extras = next(
+        ast.literal_eval(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.keyword) and node.arg == "extras_require"
+    )
+    assert any(Requirement(req).name.lower() == "pyyaml" for req in extras["dev"])
 
 
 @pytest.mark.parametrize(
