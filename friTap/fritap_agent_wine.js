@@ -1,5 +1,5 @@
 📦
-1576956 /agent/fritap_agent.js
+1577050 /agent/fritap_agent.js
 ✄
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -37425,6 +37425,10 @@ init_shared_structures();
 init_node_globals();
 init_shared_structures();
 
+// agent/shared/sec_buffer.ts
+init_node_globals();
+var SECBUFFER_STRIDE = Process.pointerSize === 8 ? 16 : 12;
+
 // agent/shared/tls13_phase_tracker.ts
 init_node_globals();
 var DEFAULT_MAX_TRACKED_HANDSHAKES = 1024;
@@ -37501,7 +37505,7 @@ var SSPI_Windows = class {
         this.pBuffers = this.pMessage.add(8).readPointer();
         this.secBuffers = [];
         for (let i = 0; i < this.cBuffers; i++) {
-          var secBuffer = this.pBuffers.add(i * 16);
+          var secBuffer = this.pBuffers.add(i * SECBUFFER_STRIDE);
           this.secBuffers.push(secBuffer);
         }
         for (let i = 0; i < this.secBuffers.length; i++) {
@@ -37536,7 +37540,7 @@ var SSPI_Windows = class {
         this.pBuffers = this.pMessage.add(8).readPointer();
         this.secBuffers = [];
         for (let i = 0; i < this.cBuffers; i++) {
-          var secBuffer = this.pBuffers.add(i * 16);
+          var secBuffer = this.pBuffers.add(i * SECBUFFER_STRIDE);
           this.secBuffers.push(secBuffer);
         }
         for (let i = 0; i < this.secBuffers.length; i++) {
@@ -37919,7 +37923,6 @@ function installNcryptKeylogHooks(addresses, moduleName, options) {
 }
 
 // agent/tls/definitions/sspi.ts
-var SECBUFFER_STRIDE = Process.pointerSize === 8 ? 16 : 12;
 var SECBUFFER_TYPE_DATA = 1;
 function parseSecBufferDesc(pMessage) {
   const cBuffers = pMessage.add(4).readU32();
@@ -40668,7 +40671,7 @@ function parseSecBuffers(pMessage) {
     const cBuffers = pMessage.add(4).readU32();
     const pBuffers = pMessage.add(8).readPointer();
     for (let i = 0; i < cBuffers && i < 16; i++) {
-      const sb = pBuffers.add(i * 16);
+      const sb = pBuffers.add(i * SECBUFFER_STRIDE);
       out.push({ cb: sb.readU32(), type: sb.add(4).readU32(), pv: sb.add(8).readPointer() });
     }
   } catch (e) {

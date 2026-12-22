@@ -12,15 +12,13 @@ import {
 } from "../../core/hook_definition.js";
 import { sendDatalog } from "../../shared/shared_structures.js";
 import { stampRecordLibrary } from "../../shared/record_message.js";
+import { SECBUFFER_STRIDE } from "../../shared/sec_buffer.js";
 import { devlog, log } from "../../util/log.js";
 import { pcap_enabled, experimental } from "../../fritap_agent.js";
 import { STANDARD_SOCKET_SYMBOLS } from "./shared_constants.js";
 import { noOpClientRandomDecoder } from "./shared_factories.js";
 import { installNcryptKeylogHooks } from "../decoders/ncrypt_keylog.js";
 
-// SecBuffer: ULONG + ULONG + PVOID — 16 on 64-bit, 12 on 32-bit.
-// Legacy hardcoded 16 (silently broken on Win32).
-const SECBUFFER_STRIDE = Process.pointerSize === 8 ? 16 : 12;
 const SECBUFFER_TYPE_DATA = 1;
 
 interface CapturedSecBuffer {

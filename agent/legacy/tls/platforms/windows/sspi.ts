@@ -2,6 +2,7 @@ import { readAddresses, resolveOffsets } from "../../../../shared/shared_functio
 import { executeSSLLibrary } from "../../../shared/shared_functions_legacy.js";
 import { sendKeylog, sendDatalog } from "../../../../shared/shared_structures.js";
 import { stampRecordLibrary } from "../../../../shared/record_message.js";
+import { SECBUFFER_STRIDE } from "../../../../shared/sec_buffer.js";
 import { Tls13PhaseTracker, makeHandshakeKey } from "../../../../shared/tls13_phase_tracker.js";
 import { socket_library } from "../../../../platforms/windows.js";
 import { devlog, log } from "../../../../util/log.js";
@@ -65,11 +66,11 @@ export class SSPI_Windows {
                 this.pBuffers = this.pMessage.add(8).readPointer() //PSecBuffer  pBuffers (Pointer to array of secBuffers)
 
                 //https://docs.microsoft.com/en-us/windows/win32/api/sspi/ns-sspi-secbuffer
-                //One SecBuffer got 16 Bytes (unsigned long + unsigned long + pointer (64 Bit))
-                //--> Bytes to read: cBuffers + 16 Bytes
+                //One SecBuffer: unsigned long + unsigned long + pointer (16 Bytes on 64 Bit, 12 Bytes on 32 Bit)
+                //--> Bytes to read: cBuffers * SECBUFFER_STRIDE
                 this.secBuffers = [] //Addresses of all secBuffers
                 for (let i = 0; i < this.cBuffers; i++){
-                    var secBuffer = this.pBuffers.add(i * 16)
+                    var secBuffer = this.pBuffers.add(i * SECBUFFER_STRIDE)
                     this.secBuffers.push(secBuffer);
                 }
 
@@ -111,11 +112,11 @@ export class SSPI_Windows {
                         this.pBuffers = this.pMessage.add(8).readPointer() //PSecBuffer  pBuffers (Pointer to array of secBuffers)
 
                         //https://docs.microsoft.com/en-us/windows/win32/api/sspi/ns-sspi-secbuffer
-                        //One SecBuffer got 16 Bytes (unsigned long + unsigned long + pointer (64 Bit))
-                        //--> Bytes to read: cBuffers + 16 Bytes
+                        //One SecBuffer: unsigned long + unsigned long + pointer (16 Bytes on 64 Bit, 12 Bytes on 32 Bit)
+                        //--> Bytes to read: cBuffers * SECBUFFER_STRIDE
                         this.secBuffers = [] //Addresses of all secBuffers
                         for (let i = 0; i < this.cBuffers; i++){
-                            var secBuffer = this.pBuffers.add(i * 16)
+                            var secBuffer = this.pBuffers.add(i * SECBUFFER_STRIDE)
                             this.secBuffers.push(secBuffer);
                         }
 

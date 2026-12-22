@@ -30,6 +30,7 @@
  */
 
 import { emitRc4Key, hexBytes, readBytes, rc4Prga, rc4 as rc4FromKey, resolveExport } from "./rc4_hooks.js";
+import { SECBUFFER_STRIDE } from "../../shared/sec_buffer.js";
 import { devlog, log } from "../../util/log.js";
 
 // Frida globals are loosely typed on the injected runtime.
@@ -902,20 +903,20 @@ export async function handleCiphertext(ct: Uint8Array, dir: string): Promise<voi
 
 // ---------------------------------------------------------------------------
 // SSPI record-layer ciphertext capture (sspicli!EncryptMessage/DecryptMessage).
-//   SecBufferDesc { i32 ulVersion; i32 cBuffers; ptr pBuffers } (16 bytes)
-//   SecBuffer     { i32 cbBuffer;  i32 BufferType; ptr pvBuffer } (16 bytes)
+//   SecBufferDesc { i32 ulVersion; i32 cBuffers; ptr pBuffers } (16 bytes, 12 on 32-bit)
+//   SecBuffer     { i32 cbBuffer;  i32 BufferType; ptr pvBuffer } (16 bytes, 12 on 32-bit)
 //   SECBUFFER_DATA = 1.
 // ---------------------------------------------------------------------------
 
 const SECBUFFER_DATA = 1;
 
-function parseSecBuffers(pMessage: NativePointer): Array<{ cb: number; type: number; pv: NativePointer }> {
+export function parseSecBuffers(pMessage: NativePointer): Array<{ cb: number; type: number; pv: NativePointer }> {
     const out: Array<{ cb: number; type: number; pv: NativePointer }> = [];
     try {
         const cBuffers = pMessage.add(4).readU32();
         const pBuffers = pMessage.add(8).readPointer();
         for (let i = 0; i < cBuffers && i < 16; i++) {
-            const sb = pBuffers.add(i * 16);
+            const sb = pBuffers.add(i * SECBUFFER_STRIDE);
             out.push({ cb: sb.readU32(), type: sb.add(4).readU32(), pv: sb.add(8).readPointer() });
         }
     } catch (e) { /* */ }
