@@ -7,6 +7,7 @@ import { sendKeylog } from "../../shared/shared_structures.js";
 import { devlog, log } from "../../util/log.js";
 import { STANDARD_SOCKET_SYMBOLS } from "./shared_constants.js";
 import { noOpClientRandomDecoder } from "./shared_factories.js";
+import { S2N_KEYLOG_API, keylogInjectorFor } from "../../shared/injected_keylog_callbacks.js";
 
 // Created lazily: a NativeCallback allocates an executable page, and doing that at
 // module scope meant every friTap run on every platform paid for it (and asked the
@@ -80,13 +81,14 @@ export function createS2nTlsDefinition(): HookDefinition {
             kind: "custom",
             install: (addresses, moduleName, resolvedFns, _enableDefaultFd) => {
                 let installed = false;
+                const injector = keylogInjectorFor(S2N_KEYLOG_API, resolvedFns["s2n_config_set_key_log_cb"]);
 
                 // Auto-inject keylog callback on new configs
                 const configNewAddr = addresses[moduleName]?.["s2n_config_new"];
                 if (configNewAddr && !configNewAddr.isNull()) {
                     Interceptor.attach(configNewAddr, {
                         onLeave: function (retval: any) {
-                            resolvedFns["s2n_config_set_key_log_cb"](retval, getKeylogCallback(), ptr("0"));
+                            injector.inject(retval, getKeylogCallback());
                         },
                     });
                     installed = true;
@@ -98,6 +100,8 @@ export function createS2nTlsDefinition(): HookDefinition {
                     Interceptor.attach(setKeyLogCbAddr, {
                         onEnter: function (args: any) {
                             const userCallback = args[1];
+                            injector.noteAppCallback(args[0], userCallback);
+                            if (userCallback.isNull()) return;   // the app, or friTap's detach, removes the callback
                             Interceptor.attach(userCallback, {
                                 onEnter: function (args: any) {
                                     const logline = args[2];

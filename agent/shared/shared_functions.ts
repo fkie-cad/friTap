@@ -760,12 +760,20 @@ let _cachedSocketFns: {
 let _cachedAddrBuf: NativePointer | null = null;
 let _cachedAddrLenBuf: NativePointer | null = null;
 
-// Armed once, lazily, on the first getPortsAndAddresses call. Evicting a blacklisted fd when
+// Armed once, by the hook installers (armFdEviction), else on the first getPortsAndAddresses call.
+// That fallback runs on an app thread: arming compiles a CModule (dlopen) and attaches hooks there,
+// which can deadlock with the installs still running on friTap's own thread. Evicting a blacklisted fd when
 // it is close()d makes the blacklist self-healing: a reused fd number starts fresh instead of
 // being permanently dropped. Lives here (not in the fd-recovery tracker) because EVERY caller
 // of getPortsAndAddresses writes the blacklist, but only some install the tracker.
 let _unwantedFdEvictionInstalled = false;
 let _closedFdObserver: NativeSocketObserver | null = null;
+
+/** Call before installing hooks that use getPortsAndAddresses. */
+export function armFdEviction(): void {
+    installUnwantedFdEviction();
+}
+
 function installUnwantedFdEviction(): void {
     if (_unwantedFdEvictionInstalled) return;
     _unwantedFdEvictionInstalled = true;

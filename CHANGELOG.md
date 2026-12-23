@@ -53,7 +53,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - The Python < 3.11 frida pin is now `frida>=17.0.0,!=17.16.4,!=17.17.0,<18.0.0` instead of `<17.16.0`, so Python 3.10 users get current frida 17 releases again. Only 17.16.4 and 17.17.0 import `typing.NotRequired` unconditionally (Python 3.11+) while declaring `Requires-Python: >=3.7`; 17.16.0 to 17.16.3 and 17.18.0+ (frida-python `bfc6d48b7`, `typing_extensions` fallback) import on 3.9 and 3.10. The floor stays 17.0.0. `dev/check_compat.py` accepts `!=` exclusions between the floor and the strict cap. Same change in `requirements-minimal.txt` and `constraints/frida17-legacy.txt`.
 
 ### Fixed
-  - Windows 32-bit (ia32, WOW64): SSPI/Schannel plaintext capture (`-p`) in the default agent and the RC4 memory-scan ciphertext capture stepped through the `SecBuffer` array in 16-byte steps instead of 12, so the data buffers were missed and the capture stayed empty. `--modern` was not affected ([#72](https://github.com/fkie-cad/friTap/issues/72)).
   - Android: the Java method swaps of the Conscrypt ProviderInstaller block (`ClassLoader.loadClass`, `ProviderInstaller.installIfNeeded*`, `ProviderInstallerImpl.insertProvider`) and of the security-provider block (`Security.insertProviderAt` / `addProvider`) are now reverted during graceful detach (report steps `teardown:conscrypt-provider-installer*`, `teardown:java-ssl-providers`), in both agent trees, instead of being left to frida-java-bridge's dispose-time restore.
   - `--modern` on 32-bit ARM Android: the Conscrypt ProviderInstaller block no longer calls `Java.perform` when frida's linker-notifier hook is broken (the arm32 `rtld_db_dlactivity` patch into unmapped memory); it now honours the same probe and one-time warning as the default agent's Java phase, instead of freezing the app.
   - Remote devices (`-H`): a closed frida connection (`TransportError: the connection is closed`, `connection-terminated` detach) now adds a hint that frida-server 17.24.0–17.24.3 drops any host→server message > 128 KiB and should be upgraded to ≥ 17.25.0, instead of only suggesting a crashed target. USB and local devices are unaffected and get no hint.
@@ -71,6 +70,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Exporting from the viewer refuses to overwrite the `.tap` file that is currently open.
   - The save dialog joins a relative file name with the suggested directory once, so the file lands in the expected directory.
   - A third-party app-cipher decoder whose `matches()` raises is skipped (and logged once) instead of breaking decoding for every other decoder.
+
+## [2.7.2] - 2026-12-23
+
+### Added
+  - On Windows, `-k` writes the TLS keys of OpenSSL 1.1.1 and later.
+  - On Windows, `-p` captures the data of `SSL_read_ex` and `SSL_write_ex`.
+  - friTap shows a message when Windows keeps the SSPI keys in `lsass.exe`.
+
+### Fixed
+  - On Windows, friTap finds TLS libraries with uppercase or lowercase DLL names ([#71](https://github.com/fkie-cad/friTap/issues/71)).
+  - On Windows, friTap hooks DLLs that load without a call to `LoadLibraryExW`.
+  - On Windows, friTap finds OpenSSL DLLs with 64-bit names, for example `libssl-3-x64.dll`.
+  - On 32-bit Windows, friTap captures SSPI plaintext and RC4 ciphertext correctly ([#72](https://github.com/fkie-cad/friTap/issues/72)).
+  - On Windows, the RC4 memory scan does not cause a deadlock in the target.
+  - The installation of hooks does not cause a deadlock in a target that uses TLS.
+  - At detach, friTap restores the initial keylog callback of OpenSSL and BoringSSL.
+  - At detach, friTap restores the initial keylog callback of GnuTLS and s2n-tls.
 
 ## [2.6.7] - 2026-11-13
 

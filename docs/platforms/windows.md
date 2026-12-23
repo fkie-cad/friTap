@@ -261,6 +261,13 @@ fritap --no-lsass -k keys.log "C:\msys64\usr\bin\curl.exe"
 fritap -nl -k keys.log application.exe
 ```
 
+**Schannel plaintext without LSASS:**
+```powershell
+# -nl together with -k gives no Schannel keys: they never leave lsass.exe.
+# -p captures the plaintext in the application itself (EncryptMessage/DecryptMessage).
+fritap -nl -p plaintext.pcapng application.exe
+```
+
 #### Requirements and Limitations
 
 !!! warning "Administrator Privileges Required"

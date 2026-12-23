@@ -35,11 +35,15 @@
 //      this JS thread holds the script lock. A thread entering SSL_CTX_free
 //      blocks in our onEnter BEFORE the CTX is released, so every CTX we write
 //      is still alive at that moment. After detachAll that guarantee is gone.
-//   3. setter/getter are "exclusive" NativeFunctions: the JS lock stays held
-//      across the native call, so an install on another thread can never be
-//      half-way through (lock dropped, store pending) while we restore.
+//   3. The teardown calls setter/getter as "exclusive" NativeFunctions: the JS
+//      lock stays held across the native call, so no CTX is freed meanwhile.
+//      Everywhere else they are cooperative: while hooks are being installed,
+//      Frida may be patching the code page we call into and needs the JS lock to
+//      finish, so holding it can hang the target. An install that the teardown
+//      overtook (lock dropped, store pending) undoes itself.
 
 import { devlog } from "../util/log.js";
+import { copyPointer } from "../util/safe_memory.js";
 import { KeylogCallbackRegistry } from "./keylog_callback_registry.js";
 
 interface TrackedCtx {
@@ -222,53 +226,72 @@ function observeCtxDestruction(moduleName: string): boolean {
     return observed;
 }
 
+interface CtxAccess {
+    set: NativeFunction<void, [NativePointer, NativePointer]>;
+    get: NativeFunction<NativePointer, [NativePointer]> | null;
+}
+
+function ctxAccess(setter: NativePointer, getter: NativePointer | null, scheduling: "cooperative" | "exclusive"): CtxAccess {
+    return {
+        set: new NativeFunction(setter, "void", ["pointer", "pointer"], { scheduling }),
+        get: getter === null ? null : new NativeFunction(getter, "pointer", ["pointer"], { scheduling }),
+    };
+}
+
 class TrackerImpl implements KeylogCallbackTracker {
-    private readonly setter: NativeFunction<void, [NativePointer, NativePointer]>;
-    private readonly getter: NativeFunction<NativePointer, [NativePointer]> | null;
+    private readonly live: CtxAccess;
+    private readonly detaching: CtxAccess;
     private readonly tracksLifetime: boolean;
     private readonly observesDestruction: boolean;
 
     constructor(moduleName: string, setterAddress: NativePointer,
                 private readonly ourCallback: NativePointer, trackLifetime: boolean) {
-        this.setter = new NativeFunction(setterAddress, "void", ["pointer", "pointer"], { scheduling: "exclusive" });
         const getterAddress = findFunction(moduleName, "SSL_CTX_get_keylog_callback");
-        this.getter = getterAddress === null ? null
-            : new NativeFunction(getterAddress, "pointer", ["pointer"], { scheduling: "exclusive" });
+        this.live = ctxAccess(setterAddress, getterAddress, "cooperative");
+        this.detaching = ctxAccess(setterAddress, getterAddress, "exclusive");
         const freeAddress = trackLifetime ? findFunction(moduleName, "SSL_CTX_free") : null;
         this.tracksLifetime = freeAddress !== null && attachLifetimeHooks(moduleName, freeAddress);
         this.observesDestruction = this.tracksLifetime && observeCtxDestruction(moduleName);
         devlog(`[keylog-cb-registry] ${moduleName}: lifetime tracking=${this.tracksLifetime}, ` +
-            `destruction observed=${this.observesDestruction}, getter=${this.getter !== null}`);
+            `destruction observed=${this.observesDestruction}, getter=${this.live.get !== null}`);
     }
 
     get sealed(): boolean { return registry.sealed; }
 
     install(ctx: NativePointer): void {
         if (ctx.isNull() || registry.sealed) return;
+        const key = ctx.toString();
         if (this.tracksLifetime) {
-            registry.recordInstall(ctx.toString(), () => ({ ctx, previous: this.readPrevious(ctx), owner: this }),
-                this.observesDestruction);
+            // Read before recording: the call drops the JS lock, and another thread may record this CTX meanwhile.
+            const previous = registry.has(key) ? NULL : this.readPrevious(ctx);
+            registry.recordInstall(key, () => ({ ctx: copyPointer(ctx), previous, owner: this }), this.observesDestruction);
         }
-        this.setter(ctx, this.ourCallback);
+        const tracked = registry.get(key);
+        this.live.set(ctx, this.ourCallback);
+        if (registry.sealed && tracked !== undefined) this.restore(tracked);
     }
 
     noteAppCallback(ctx: NativePointer, callback: NativePointer): void {
         if (registry.sealed || callback.equals(this.ourCallback)) return;
         const tracked = registry.get(ctx.toString());
-        if (tracked !== undefined) tracked.previous = callback;
+        if (tracked !== undefined) tracked.previous = copyPointer(callback);
     }
 
     /** Put `previous` back, but only if the CTX still holds OUR callback. */
-    restore(tracked: TrackedCtx): boolean {
-        if (this.getter !== null && !this.getter(tracked.ctx).equals(this.ourCallback)) return false;
-        this.setter(tracked.ctx, tracked.previous);
+    restore(tracked: TrackedCtx, access: CtxAccess = this.live): boolean {
+        if (access.get !== null && !access.get(tracked.ctx).equals(this.ourCallback)) return false;
+        access.set(tracked.ctx, tracked.previous);
         return true;
     }
 
+    restoreAtDetach(tracked: TrackedCtx): boolean {
+        return this.restore(tracked, this.detaching);
+    }
+
     private readPrevious(ctx: NativePointer): NativePointer {
-        if (this.getter === null) return NULL;
+        if (this.live.get === null) return NULL;
         try {
-            const current = this.getter(ctx);
+            const current = this.live.get(ctx);
             return current.equals(this.ourCallback) ? NULL : current;
         } catch (_e) {
             return NULL;
@@ -302,7 +325,7 @@ export function retainedKeylogCallbackCount(): number {
  * idempotent. Must run BEFORE Interceptor.detachAll (see ordering note above).
  */
 export function restoreTrackedKeylogCallbacks(): { restored: number; skipped: number } {
-    const result = registry.sealAndDrain((_key, tracked) => tracked.owner.restore(tracked));
+    const result = registry.sealAndDrain((_key, tracked) => tracked.owner.restoreAtDetach(tracked));
     if (result.restored + result.skipped > 0) {
         try { devlog(`[keylog-cb-registry] restored ${result.restored} SSL_CTX keylog callback(s), skipped ${result.skipped}`); }
         catch (_e) { /* host may be gone */ }

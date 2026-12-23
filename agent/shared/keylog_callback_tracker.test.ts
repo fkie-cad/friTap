@@ -22,10 +22,11 @@ const G = globalThis as any;
 G.send = G.send ?? ((_msg: any) => { });
 
 class FakePtr {
-    constructor(private readonly value: string) { }
+    constructor(protected value: string) { }
     toString() { return this.value; }
     isNull() { return this.value === "0x0"; }
     toInt32() { return parseInt(this.value, 16) | 0; }
+    add(n: number) { return new FakePtr("0x" + (parseInt(this.value, 16) + n).toString(16)); }
     equals(other: any) { return other !== null && other !== undefined && other.toString() === this.value; }
 }
 const p = (v: string) => new FakePtr(v);
@@ -39,6 +40,8 @@ const nativeImpl = new Map<string, (...args: any[]) => any>();
 // function address -> attached onEnter listeners.
 const listeners = new Map<string, Array<(args: any[]) => void>>();
 const attachThrowsFor = new Set<string>();
+/** Runs inside the native setter, before it stores the callback. */
+let duringInstall: (() => void) | null = null;
 // module name -> { symbol name -> address }.
 const modules = new Map<string, Record<string, string>>();
 // module name -> imports reported by enumerateImports() (absent = no such API).
@@ -61,10 +64,16 @@ G.Process.findModuleByAddress = (address: FakePtr) => {
     return null;
 };
 G.Process.enumerateModules = () => Array.from(modules.keys()).map(fakeModule);
-G.NativeFunction = function (address: FakePtr) {
+// Whether the JS lock may be held during the call: only while the detach restores.
+let restoring = false;
+G.NativeFunction = function (address: FakePtr, _ret: any, _args: any, options?: { scheduling?: string }) {
     const impl = nativeImpl.get(address.toString());
     if (impl === undefined) throw new Error(`no native impl at ${address}`);
-    return impl;
+    if (options?.scheduling === undefined) return impl;
+    return (...args: any[]) => {
+        assert.equal(options.scheduling, restoring ? "exclusive" : "cooperative");
+        return impl(...args);
+    };
 };
 G.Interceptor.attach = (address: FakePtr, callbacks: { onEnter?: (args: any[]) => void }) => {
     const key = address.toString();
@@ -86,6 +95,7 @@ function defineModule(name: string, base: number, symbols: string[]): Record<str
     symbols.forEach((sym, i) => { table[sym] = "0x" + (base + i * 0x10).toString(16); });
     modules.set(name, table);
     nativeImpl.set(table["SSL_CTX_set_keylog_callback"], (ctx: FakePtr, cb: FakePtr) => {
+        duringInstall?.();
         ctxField.set(ctx.toString(), cb);
     });
     if (table["SSL_CTX_get_keylog_callback"] !== undefined) {
@@ -201,6 +211,13 @@ test("every keylog callback handed to a tracker is retained once, for the script
     assert.equal(retainedKeylogCallbackCount(), 2);
 });
 
+test("a ctx from a hook's retval is restored although Frida reuses that object for later calls", () => {
+    const retval = new class extends FakePtr { reuse(value: string) { this.value = value; } }("0xa7");
+    trackerA.install(retval);
+    retval.reuse("0xdead");
+    assert.ok(ctxField.get("0xa7")!.equals(OUR_CB));   // the last test checks the restore
+});
+
 test("null ctx is ignored", () => {
     trackerA.install(G.NULL);
     assert.equal(ctxField.has("0x0"), false);
@@ -235,20 +252,26 @@ test("free hook attach failure does not throw and keeps the keylog tier working"
 test("restore puts previous callbacks back and seals the registry", () => {
     // 0xa2: app replaced our callback after install -> getter check skips it.
     ctxField.set("0xa2", APP_CB);
-    const result = restoreTrackedKeylogCallbacks();
+    // 0xa8: the detach runs while the native setter of this install has not stored the callback yet.
+    let result: { restored: number; skipped: number } | undefined;
+    const restore = () => { restoring = true; result = restoreTrackedKeylogCallbacks(); restoring = false; };
+    duringInstall = () => { duringInstall = null; restore(); };
+    trackerA.install(p("0xa8"));
 
+    assert.ok(ctxField.get("0xa8")!.isNull());              // the overtaken install undid itself
     assert.ok(ctxField.get("0xa1")!.isNull());              // restored to NULL
     assert.ok(ctxField.get("0xa2")!.equals(APP_CB));        // skipped: not ours
     assert.ok(ctxField.get("0xa3")!.isNull());              // alive via up_ref, restored
     assert.ok(ctxField.get("0xa4")!.isNull());              // restored at refs 0, not re-drained
     assert.ok(ctxField.get("0xa5")!.equals(APP_CB));        // restored to the app's cb
+    assert.ok(ctxField.get("0xa7")!.isNull());              // installed through a reused retval
     assert.ok(ctxField.get("0xb1")!.isNull());              // no getter: blind restore
     assert.ok(ctxField.get("0xc1")!.equals(OUR_CB));        // untracked (no SSL_CTX_free)
     assert.ok(ctxField.get("0xd1")!.equals(OUR_CB));        // untracked (free hook failed)
     assert.ok(ctxField.get("0xe1")!.isNull());              // live CTX (F1): restored
     assert.ok(ctxField.get("0xe2")!.equals(OUR_CB));        // destroyed (F1): left alone
     assert.ok(ctxField.get("0xf1")!.isNull());              // restored earlier at refs 0
-    assert.deepEqual(result, { restored: 5, skipped: 1 });
+    assert.deepEqual(result, { restored: 6, skipped: 2 });
     assert.equal(retainedKeylogCallbackCount(), 2);         // detach never releases them
 
     assert.equal(trackerA.sealed, true);

@@ -78,6 +78,7 @@ let handleCiphertext: (ct: Uint8Array, dir: string) => Promise<void>;
 let configureRc4Memscan: (opts: any) => void;
 let resetRc4RecoveryStateForTest: () => void;
 let rc4FrameBody: (ct: Uint8Array) => Uint8Array;
+let parseSecBuffers: (pMessage: any) => Array<{ cb: number; type: number; pv: any }>;
 before(async () => {
     const mod: any = await import("./rc4_memscan.js");
     recover = mod.recover;
@@ -86,6 +87,7 @@ before(async () => {
     configureRc4Memscan = mod.configureRc4Memscan;
     resetRc4RecoveryStateForTest = mod.resetRc4RecoveryStateForTest;
     rc4FrameBody = mod.rc4FrameBody;
+    parseSecBuffers = mod.parseSecBuffers;
 });
 
 // --- RC4 reference helpers (independent of the module under test) --------------------
@@ -339,4 +341,24 @@ test("(h) the demo's coalesced inbound [len][cipher] frame recovers and emits th
     await handleCiphertext(frame, "in");
     assert.equal(sentKeys.length, 1, "recovered and emitted the key from the coalesced inbound frame");
     assert.equal(sentKeys[0].key, hexOf(KEY_BYTES), "emitted the exact key hex");
+});
+
+// The 32-bit layout (12-byte stride) is covered by agent/tls/definitions/sspi_ia32.test.ts.
+test("parseSecBuffers walks 16-byte SecBuffers in a 64-bit process", () => {
+    const at = (view: DataView, off: number): any => ({
+        off,
+        add: (n: number) => at(view, off + n),
+        readU32: () => view.getUint32(off, true),
+        readPointer: () => at(view, Number(view.getBigUint64(off, true))),
+    });
+    const view = new DataView(new ArrayBuffer(256));
+    const array = 64, buffers = [[5, 7, 0x80], [100, 1, 0x90], [16, 6, 0xa0]];
+    view.setUint32(4, buffers.length, true);
+    view.setBigUint64(8, BigInt(array), true);
+    buffers.forEach(([cb, type, pv], i) => {
+        view.setUint32(array + i * 16, cb, true);
+        view.setUint32(array + i * 16 + 4, type, true);
+        view.setBigUint64(array + i * 16 + 8, BigInt(pv), true);
+    });
+    assert.deepEqual(parseSecBuffers(at(view, 0)).map((b) => [b.cb, b.type, b.pv.off]), buffers);
 });

@@ -34,6 +34,8 @@ import { neqo_execute } from "../quic/platforms/windows/neqo_windows.js";
 import { gotls_execute } from "../legacy/tls/platforms/windows/gotls_windows.js";
 import { gotls_execute_modern } from "../tls/platforms/windows/gotls_windows.js";
 import { isGoModule } from "../shared/go_binary_detection.js";
+import { pollWindowsModules } from "../shared/windows_module_poll.js";
+import { isLsassProcess, withSspiKeyHint } from "../shared/sspi_key_hint.js";
 import { CHROMIUM_BORINGSSL_MODULES, chromium_boringssl_hook, hookElectronStyleExecutables } from "../shared/chromium_boringssl.js";
 
 
@@ -56,26 +58,30 @@ function hook_Windows_SSL_Libs(hookRegistry: HookRegistry, is_base_hook: boolean
 
 export function load_windows_hooking_agent() {
     hookRegistry.registerAll([
+        // DLL names keep whatever case Windows recorded (SspiCli.dll, SSPICLI.DLL, ...), so
+        // every pattern here must be case-insensitive.
         // TLS libraries (TLS protocol family — also covers QUIC and OHTTP below)
+        // OpenSSL names its DLL libssl-<version><arch>.dll: libssl-3-x64.dll, libssl-1_1-x64.dll,
+        // libssl-3-arm64.dll; only 32-bit x86 has no arch suffix (libssl-3.dll).
         // excludePathFilter is the exact complement of the next entry's
         // pathFilter. Without it C:\Python312\DLLs\libssl-3.dll matched BOTH,
         // and since ssl_library_loader invokes EVERY match, two executors
-        // installed on the same module.
-        { platform: plattform_name, pattern: /^(libssl|LIBSSL)-[0-9]+(_[0-9]+)?\.dll$/, hookFn: libssl_dispatch(), library: "OpenSSL/BoringSSL/LibreSSL", excludePathFilter: "python", libraryType: "openssl", protocol: "tls" },
-        { platform: plattform_name, pattern: /^.*libssl.*\.dll$/, hookFn: (use_modern ? ssl_python_execute_modern : ssl_python_execute), library: "Python OpenSSL", pathFilter: "python", libraryType: "openssl", protocol: "tls" },
+        // installed on the same module. (The next entry's name pattern is wider.)
+        { platform: plattform_name, pattern: /^libssl-[0-9][\w.-]*\.dll$/i, hookFn: libssl_dispatch(), library: "OpenSSL/BoringSSL/LibreSSL", excludePathFilter: "python", libraryType: "openssl", protocol: "tls" },
+        { platform: plattform_name, pattern: /^.*libssl.*\.dll$/i, hookFn: (use_modern ? ssl_python_execute_modern : ssl_python_execute), library: "Python OpenSSL", pathFilter: "python", libraryType: "openssl", protocol: "tls" },
         // Scan-only LibreSSL route (see linux.ts for rationale): findByLibraryType
         // picks this up for a module tlsLibHunter classifies as LibreSSL (e.g. a
         // statically linked curl.exe). Sentinel pattern never name-matches.
         { platform: plattform_name, pattern: /__libressl_scan_only__/, hookFn: (use_modern ? libressl_execute_modern : libressl_execute), library: "LibreSSL", libraryType: "libressl", protocol: "tls" },
-        { platform: plattform_name, pattern: /^.*(wolfssl|WOLFSSL).*\.dll$/, hookFn: (use_modern ? wolfssl_execute_modern : wolfssl_execute), library: "WolfSSL", libraryType: "wolfssl", protocol: "tls" },
-        { platform: plattform_name, pattern: /^.*(libgnutls|LIBGNUTLS)-[0-9]+\.dll$/, hookFn: (use_modern ? gnutls_execute_modern : gnutls_execute), library: "GnuTLS", libraryType: "gnutls", protocol: "tls" },
+        { platform: plattform_name, pattern: /^.*wolfssl.*\.dll$/i, hookFn: (use_modern ? wolfssl_execute_modern : wolfssl_execute), library: "WolfSSL", libraryType: "wolfssl", protocol: "tls" },
+        { platform: plattform_name, pattern: /^.*libgnutls-[0-9]+\.dll$/i, hookFn: (use_modern ? gnutls_execute_modern : gnutls_execute), library: "GnuTLS", libraryType: "gnutls", protocol: "tls" },
         // NSPR's PR_Read/PR_Write live in (lib)nspr4.dll, or in nss3.dll when Firefox/Thunderbird
         // fold NSPR into it (MOZ_FOLD_LIBS). exportsNsprIo admits an nss3.dll only when it exports
         // PR_Read, so an unfolded build is hooked once, via its nspr4.dll.
         { platform: plattform_name, pattern: NSS_WINDOWS_MODULE_PATTERN, contentFilter: exportsNsprIo, hookFn: (use_modern ? nss_execute_modern : nss_execute), library: "NSS", libraryType: "nss", protocol: "tls" },
-        { platform: plattform_name, pattern: /(sspicli|SSPICLI|SspiCli)\.dll$/, hookFn: (use_modern ? sspi_execute_modern : sspi_execute), library: "SSPI", libraryType: "sspi", protocol: "tls" },
-        { platform: plattform_name, pattern: /mbedTLS\.dll/, hookFn: (use_modern ? mbedTLS_execute_modern : mbedTLS_execute), library: "mbedTLS", libraryType: "mbedtls", protocol: "tls" },
-        { platform: plattform_name, pattern: /^.*(cronet|CRONET).*\.dll/, hookFn: (use_modern ? cronet_execute_modern : cronet_execute), library: "Cronet", libraryType: "boringssl", protocol: "tls" },
+        { platform: plattform_name, pattern: /sspicli\.dll$/i, hookFn: withSspiKeyHint(use_modern ? sspi_execute_modern : sspi_execute), library: "SSPI", libraryType: "sspi", protocol: "tls" },
+        { platform: plattform_name, pattern: /mbedTLS\.dll/i, hookFn: (use_modern ? mbedTLS_execute_modern : mbedTLS_execute), library: "mbedTLS", libraryType: "mbedtls", protocol: "tls" },
+        { platform: plattform_name, pattern: /^.*cronet.*\.dll/i, hookFn: (use_modern ? cronet_execute_modern : cronet_execute), library: "Cronet", libraryType: "boringssl", protocol: "tls" },
         // BoringSSL statically linked into Chromium-family modules (CEF, Chrome/
         // Edge, Qt WebEngine). chrome.dll also matches the QUIC row below; the
         // loader invokes every match, so both install.
@@ -86,7 +92,7 @@ export function load_windows_hooking_agent() {
         // so it is found by content (Go's build-info blob at the start of .data,
         // shared/go_binary_detection.ts), not by name; c-shared Go DLLs likewise.
         { platform: plattform_name, pattern: /.*/, contentFilter: isGoModule, hookFn: (use_modern ? gotls_execute_modern : gotls_execute), library: "Go TLS", libraryType: "gotls", protocol: "tls" },
-        { platform: plattform_name, pattern: /matrixSSL\.dll/, hookFn: (use_modern ? matrixSSL_execute_modern : matrixSSL_execute), library: "MatrixSSL", libraryType: "matrixssl", protocol: "tls" },
+        { platform: plattform_name, pattern: /matrixSSL\.dll/i, hookFn: (use_modern ? matrixSSL_execute_modern : matrixSSL_execute), library: "MatrixSSL", libraryType: "matrixssl", protocol: "tls" },
         // OHTTP (NSS HPKE) — gated under the TLS family for `--protocol tls`. PK11_HPKE_* live in
         // (lib)nss3.dll whether or not NSPR is folded into it (was /^(nspr|NSPR)[0-9]*\.dll/, whose
         // *libnss* lookup never matched nss3.dll). Supplementary: a folded nss3.dll also matches the
@@ -130,6 +136,10 @@ export function load_windows_hooking_agent() {
             log("\n[*] Remember to hook the default SSL provider for the Windows API you have to hook lsass.exe\n");
         },
     }, hookRegistry, getModuleNames(), false, selected_protocols);
+    // Independent of the loader hook, which load_windows_lsass_agent() may have installed first.
+    if (!isLsassProcess()) {
+        pollWindowsModules(names => ssl_library_loader(plattform_name, hookRegistry, names, "Windows", false, selected_protocols));
+    }
 }
 
 export function load_windows_lsass_agent() {
@@ -141,8 +151,10 @@ export function load_windows_lsass_agent() {
         // that correlates SslGenerateMasterKey/SslImportMasterKey across NCrypt
         // callbacks; legacy stays the pinned, verified path for the out-of-process
         // lsass.exe session. lsass_execute_modern kept imported for the eventual switch.
-        { platform: plattform_name, pattern: /ncrypt*\.dll/, hookFn: lsass_execute, library: "LSASS NCrypt" },
-        { platform: plattform_name, pattern: /(sspicli|SSPICLI|SspiCli)\.dll$/, hookFn: (use_modern ? sspi_execute_modern : sspi_execute), library: "SSPI" },
+        { platform: plattform_name, pattern: /ncrypt*\.dll/i, hookFn: lsass_execute, library: "LSASS NCrypt" },
+        // Same identity (hookRowTag) as the row in load_windows_hooking_agent: when both agents run in
+        // one process (Python API default), only one of the two may hook SSPI.
+        { platform: plattform_name, pattern: /sspicli\.dll$/i, hookFn: withSspiKeyHint(use_modern ? sspi_execute_modern : sspi_execute), library: "SSPI", libraryType: "sspi", protocol: "tls" },
     ]);
 
     hook_Windows_SSL_Libs(hookRegistry, true);

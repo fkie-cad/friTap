@@ -3,6 +3,7 @@ import {GnuTLS } from "../../../tls/libs/gnutls.js";
 import { socket_library } from "../../../../platforms/android.js";
 import { devlog } from "../../../../util/log.js";
 import { executeSSLLibrary } from "../../../shared/shared_functions_legacy.js";
+import { GNUTLS_KEYLOG_API, keylogInjectorFor } from "../../../../shared/injected_keylog_callbacks.js";
 
 export class GnuTLS_Android extends GnuTLS {
 
@@ -18,6 +19,7 @@ export class GnuTLS_Android extends GnuTLS {
     }
 
     install_tls_keys_callback_hook(){
+        const injector = keylogInjectorFor(GNUTLS_KEYLOG_API, this.addresses[this.module_name]["gnutls_session_set_keylog_function"]);
         Interceptor.attach(this.addresses[this.module_name]["gnutls_init"],
     {
         onEnter: function (args: any) {
@@ -25,7 +27,7 @@ export class GnuTLS_Android extends GnuTLS {
         },
         onLeave: function (retval: any) {
             devlog("[!] Logging session information: "+this.session);
-            GnuTLS.gnutls_session_set_keylog_function(this.session.readPointer(), GnuTLS.keylog_callback)
+            injector.inject(this.session.readPointer(), GnuTLS.keylog_callback);
 
         }
     })

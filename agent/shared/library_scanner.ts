@@ -34,8 +34,17 @@ const hookedModules: Map<string, Set<string>> = new Map();
 
 let unloadObserverAttached = false;
 
+type UnloadedModule = { name: string; path: string; base: NativePointer | string };
+const unloadListeners: Array<(module: UnloadedModule) => void> = [];
+
+/** Call `listener` for every image unmapped after the first hook was installed (ensureUnloadObserver). */
+export function onModuleUnloaded(listener: (module: UnloadedModule) => void): void {
+    unloadListeners.push(listener);
+}
+
 /** Drop the markers of an image the process unmapped, so a later reload is hooked again. */
-export function forgetUnloadedModule(module: { name: string; path: string; base: NativePointer | string }): void {
+export function forgetUnloadedModule(module: UnloadedModule): void {
+    for (const listener of unloadListeners) listener(module);
     for (const key of [baseKey(module.base), nameKey(module.name), nameKey(module.path)]) {
         if (hookedModules.delete(key)) devlog(`[hook-guard] ${module.name} unloaded; markers cleared`);
     }

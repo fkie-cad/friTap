@@ -103,12 +103,12 @@ function makeRegistry(): HookRegistry {
         },
         // --- windows: windows.ts:46-47 ---
         {
-            platform: PLATFORM_WINDOWS, pattern: /^(libssl|LIBSSL)-[0-9]+(_[0-9]+)?\.dll$/, hookFn: noopHook,
+            platform: PLATFORM_WINDOWS, pattern: /^libssl-[0-9][\w.-]*\.dll$/i, hookFn: noopHook,
             library: "OpenSSL/BoringSSL", excludePathFilter: "python",
             libraryType: "openssl", protocol: "tls",
         },
         {
-            platform: PLATFORM_WINDOWS, pattern: /^.*libssl.*\.dll$/, hookFn: noopHook,
+            platform: PLATFORM_WINDOWS, pattern: /^.*libssl.*\.dll$/i, hookFn: noopHook,
             library: "Python OpenSSL", pathFilter: "python",
             libraryType: "openssl", protocol: "tls",
         },

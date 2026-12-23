@@ -6,7 +6,7 @@ friTap supports a wide range of SSL/TLS libraries across different platforms. Th
 
 | Library | Linux | Windows | macOS | Android | iOS | Key Features |
 |---------|-------|---------|-------|---------|-----|--------------|
-| **OpenSSL** | ✓ Full | R/W | Keys | ✓ Full | Keys | Most widely used |
+| **OpenSSL** | ✓ Full | ✓ Full | Keys | ✓ Full | Keys | Most widely used. On Windows, keys need OpenSSL 1.1.1 or newer; for Python's own copy the default agent extracts keys only |
 | **BoringSSL** | ✓ Full | R/W | Keys | ✓ Full | Keys | Google's OpenSSL fork |
 | **LibreSSL** | Keys | Keys | Keys | TBI | TBI | OpenBSD's fork (`libssl.so`, `libssl-*.dll`, macOS `/usr/lib/libssl.*.dylib`, statically linked e.g. curl-for-win, and via Wine). LibreSSL has no keylog callback; keys come from its KDF (`tls13_hkdf_expand_label` / `tls1_PRF`). |
 | **NSS** | ✓ Full | R/W | TBI | ✓ Full | TBI | Mozilla's library |

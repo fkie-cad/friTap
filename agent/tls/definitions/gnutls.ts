@@ -3,13 +3,14 @@
 // Data-driven GnuTLS hook definition.
 
 import { HookDefinition, ResolvedFunctions } from "../../core/hook_definition.js";
-import { sendKeylog } from "../../shared/shared_structures.js";
+import { keylog_enabled, sendKeylog } from "../../shared/shared_structures.js";
 import { log, devlog, devlog_error } from "../../util/log.js";
 import { readHexFromPointer } from "../decoders/hex_utils.js";
 import { enable_default_fd } from "../../fritap_agent.js";
 import { STANDARD_SOCKET_SYMBOLS, DUMMY_SESSION_ID_GNUTLS } from "./shared_constants.js";
 import { createLifecycleHook } from "./shared_factories.js";
 import { GNUTLS_SEND_RETRY_CODES } from "../../shared/write_length.js";
+import { GNUTLS_KEYLOG_API, KeylogInjector, keylogInjectorFor } from "../../shared/injected_keylog_callbacks.js";
 
 // Pre-allocated buffers for keylog callback (fixed size, reused across calls)
 const _serverRandomPtr = Memory.alloc(Process.pointerSize + 4);
@@ -58,6 +59,7 @@ function gnuTlsFdDecoder(sslCtx: NativePointer, fns: ResolvedFunctions): number 
 export function createGnuTlsDefinition(): HookDefinition {
     // Per-call mutable ref — populated by loader via onNativeFunctionsResolved
     let _fns: ResolvedFunctions = {};
+    let injector: KeylogInjector | null = null;
 
     // Per-call NativeCallback — captures local _fns by closure
     const keylog_callback = new NativeCallback(
@@ -126,8 +128,8 @@ export function createGnuTlsDefinition(): HookDefinition {
         keylog: {
             kind: "callback_on_init",
             initSymbol: "gnutls_init",
-            callbackInstaller: (session, fns) => {
-                fns["gnutls_session_set_keylog_function"](session, keylog_callback);
+            callbackInstaller: (session, _resolvedFns) => {
+                injector?.inject(session, keylog_callback);
             },
         },
         extraHooks: [
@@ -135,6 +137,8 @@ export function createGnuTlsDefinition(): HookDefinition {
         ],
         onNativeFunctionsResolved: (fns) => {
             _fns = fns;
+            const setter = fns["gnutls_session_set_keylog_function"];
+            if (keylog_enabled && setter) injector = keylogInjectorFor(GNUTLS_KEYLOG_API, setter);
         },
     };
 }

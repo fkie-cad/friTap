@@ -3,6 +3,7 @@ import {GnuTLS } from "../../../../tls/libs/gnutls.js";
 import { socket_library } from "../../../../platforms/linux.js";
 import { devlog, log } from "../../../../util/log.js";
 import { executeSSLLibrary } from "../../../shared/shared_functions_legacy.js";
+import { GNUTLS_KEYLOG_API, keylogInjectorFor } from "../../../../shared/injected_keylog_callbacks.js";
 
 export class GnuTLS_Linux extends GnuTLS {
 
@@ -19,6 +20,7 @@ export class GnuTLS_Linux extends GnuTLS {
 
     install_tls_keys_callback_hook(){
         const addrs = this.addresses[this.module_name];
+        const injector = keylogInjectorFor(GNUTLS_KEYLOG_API, addrs["gnutls_session_set_keylog_function"]);
         devlog(`[gnutls] hooks: init @ ${addrs["gnutls_init"]}, set_keylog @ ${addrs["gnutls_session_set_keylog_function"]}, handshake @ ${addrs["gnutls_handshake"]}`);
 
         // One-shot pattern discovery on the callback address (see
@@ -33,7 +35,7 @@ export class GnuTLS_Linux extends GnuTLS {
             onEnter(args: any) { this.session = args[0]; },
             onLeave(_retval: any) {
                 try {
-                    GnuTLS.gnutls_session_set_keylog_function(this.session.readPointer(), GnuTLS.keylog_callback);
+                    injector.inject(this.session.readPointer(), GnuTLS.keylog_callback);
                 } catch (e) {
                     devlog(`[gnutls] set_keylog_function on new session failed: ${e}`);
                 }

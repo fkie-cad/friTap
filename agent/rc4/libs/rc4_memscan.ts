@@ -32,6 +32,7 @@
 import { emitRc4Key, hexBytes, readBytes, rc4Prga, rc4 as rc4FromKey, resolveExport } from "./rc4_hooks.js";
 import { SECBUFFER_STRIDE } from "../../shared/sec_buffer.js";
 import { devlog, log } from "../../util/log.js";
+import { listWindowsModules, pollWindowsModules } from "../../shared/windows_module_poll.js";
 
 // Frida globals are loosely typed on the injected runtime.
 const P: any = Process;
@@ -548,12 +549,17 @@ function readRangeGuarded(base: NativePointer, size: number): Uint8Array | null 
     return got === size ? out : out.subarray(0, got);
 }
 
+/** On Windows never Process.enumerateModules(): it can deadlock with a DLL load (windows_module_poll.ts). */
+function loadedModules(): Module[] {
+    return P.platform === "windows" ? listWindowsModules() : P.enumerateModules();
+}
+
 function selectRanges(): Array<{ base: NativePointer; size: number; anonymous: boolean }> {
     const out: Array<{ base: NativePointer; size: number; anonymous: boolean }> = [];
     try {
         const owned: Array<{ base: NativePointer; end: NativePointer }> = [];
         try {
-            const mods = P.enumerateModules();
+            const mods = loadedModules();
             for (let m = 0; m < mods.length; m++) {
                 const name = (mods[m].name || "") + " " + (mods[m].path || "");
                 for (let p = 0; p < AGENT_PATTERNS.length; p++) {
@@ -986,11 +992,10 @@ function ensureSspiHooks(): boolean {
 function armSspiHooks(): void {
     if (ensureSspiHooks()) return;
     try {
-        if (typeof P.attachModuleObserver === "function") {
-            P.attachModuleObserver({
-                onAdded: function (m: any) { try { if (/sspicli|secur32/i.test((m.name || "") + " " + (m.path || ""))) ensureSspiHooks(); } catch (e) { /* */ } },
-            });
-        }
+        // Not an onAdded observer: it runs inside the Windows loader for every DLL and can deadlock the target.
+        const stopPoll = pollWindowsModules(function (names) {
+            if (names.some(name => /sspicli|secur32/i.test(name)) && ensureSspiHooks()) stopPoll();
+        });
     } catch (e) { /* */ }
     let tries = 0;
     try {

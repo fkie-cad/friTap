@@ -2,6 +2,7 @@ import { socket_library } from "../../../../platforms/linux.js";
 import { S2nTLS } from "../../../../tls/libs/s2ntls.js";
 import { executeSSLLibrary } from "../../../shared/shared_functions_legacy.js";
 import { sendKeylog } from "../../../../shared/shared_structures.js";
+import { S2N_KEYLOG_API, keylogInjectorFor } from "../../../../shared/injected_keylog_callbacks.js";
 
 export class S2nTLS_Linux extends S2nTLS{
 
@@ -17,14 +18,13 @@ export class S2nTLS_Linux extends S2nTLS{
 
     //if s2n_config_new is called, the keylog callback is set
     install_tls_keys_callback_hook(){
+        const injector = keylogInjectorFor(S2N_KEYLOG_API, this.addresses[this.module_name]["s2n_config_set_key_log_cb"]);
         S2nTLS.s2n_set_key_log_cb = new NativeFunction(this.addresses[this.module_name]["s2n_config_set_key_log_cb"], "int", ["pointer", "pointer", "pointer"]);
 
         Interceptor.attach(this.addresses[this.module_name]["s2n_config_new"],
             {
             onLeave: function(retval: any){
-
-                let emptyPointer = ptr("0");
-                S2nTLS.s2n_set_key_log_cb(retval, S2nTLS.keylog_callback, emptyPointer);
+                injector.inject(retval, S2nTLS.keylog_callback);
             }
         })
 
@@ -33,6 +33,8 @@ export class S2nTLS_Linux extends S2nTLS{
             {
                 onEnter: function(args: any) {
                     let user_callback = args[1];
+                    injector.noteAppCallback(args[0], user_callback);
+                    if (user_callback.isNull()) return;   // the app, or friTap's detach, removes the callback
 
                     Interceptor.attach(user_callback, {
                         onEnter: function(args: any) {

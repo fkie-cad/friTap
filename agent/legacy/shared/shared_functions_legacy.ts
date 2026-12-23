@@ -3,6 +3,8 @@
  * These are only used by the legacy (class-based) hooking path.
  */
 
+import { armFdEviction } from "../../shared/shared_functions.js";
+import { pcap_enabled } from "../../shared/shared_structures.js";
 import { devlog } from "../../util/log.js";
 
 /**
@@ -17,6 +19,7 @@ export function executeSSLLibrary(
     options?: { tryCatch?: boolean }
 ): void {
     const instance = new LibClass(moduleName, socket_library, is_base_hook);
+    if (pcap_enabled) armFdEviction();   // the plaintext hooks look up socket addresses
 
     // execute_hooks() may be sync (returns undefined) or async (returns a
     // Promise — e.g. the OpenSSL/LibreSSL path that awaits a non-blocking

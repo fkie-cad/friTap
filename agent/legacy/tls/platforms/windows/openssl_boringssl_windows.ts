@@ -5,27 +5,30 @@ import { devlog, devlog_error } from "../../../../util/log.js";
 import { patterns, isPatternReplaced, experimental } from "../../../../fritap_agent.js";
 import { sendKeylog } from "../../../../shared/shared_structures.js";
 import { executeSSLLibrary } from "../../../shared/shared_functions_legacy.js";
+import { isWindows } from "../../../../util/process_infos.js";
 import { enableDeepSymbolResolution } from "../../../../shared/deep_symbol_resolution.js";
 import { createKeylogCallbackTracker } from "../../../../shared/keylog_callback_tracker.js";
+import { KEYLOG_SETTER, installWindowsKeylogCallback } from "../../../../tls/shared/windows_openssl_keylog.js";
 
 export class OpenSSL_BoringSSL_Windows extends OpenSSL_BoringSSL {
 
     constructor(public moduleName:string, public socket_library:String, is_base_hook: boolean){
         let mapping:{ [key: string]: Array<string> } = {};
-        mapping[`*${moduleName}*`] = ["SSL_read", "SSL_write", "SSL_get_fd", "SSL_get_session", "SSL_SESSION_get_id", "SSL_new"]
+        mapping[`*${moduleName}*`] = ["SSL_read", "SSL_write", "SSL_get_fd", "SSL_get_session", "SSL_SESSION_get_id", "SSL_new", KEYLOG_SETTER]
         mapping[`*${socket_library}*`] = ["getpeername", "getsockname", "ntohs", "ntohl"]
         super(moduleName,socket_library, is_base_hook, mapping);
     }
 
     /*
-    SSL_CTX_set_keylog_callback not exported by default on windows.
-
-    We need to find a way to install the callback function for doing that
+    OpenSSL exports SSL_CTX_set_keylog_callback since 1.1.1. A DLL without it (OpenSSL 1.1.0,
+    some BoringSSL builds) stays plaintext-only.
 
 	Alternatives?:SSL_export_keying_material, SSL_SESSION_get_master_key
     */
     install_tls_keys_callback_hook(){
-        // install hooking for windows
+        if (!installWindowsKeylogCallback(this.addresses, this.module_name)) {
+            devlog(`[Windows] ${this.module_name}: no keylog callback installed`);
+        }
     }
 
     async execute_hooks(){
@@ -40,6 +43,9 @@ export class OpenSSL_BoringSSL_Windows extends OpenSSL_BoringSSL {
 
         this.install_plaintext_read_hook();
         this.install_plaintext_write_hook();
+        this.install_tls_keys_callback_hook();
+        // Not under Wine: these hooks read the arguments of a PE function.
+        if (isWindows()) this.install_extended_hooks();
     }
 
 }

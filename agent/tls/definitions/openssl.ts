@@ -116,7 +116,7 @@ export function createOpenSslDefinition(options?: OpenSslDefOptions): HookDefini
     return def;
 }
 
-export function createBoringSSLKeylogApproach(): KeylogApproach {
+export function createBoringSSLKeylogApproach(): Extract<KeylogApproach, { kind: "custom" }> {
     return {
         kind: "custom",
         install: (addresses, modName, resolvedFns, _enableDefaultFd) => {

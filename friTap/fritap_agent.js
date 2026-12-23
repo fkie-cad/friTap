@@ -1,5 +1,5 @@
 📦
-2118569 /agent/fritap_agent.js
+2129882 /agent/fritap_agent.js
 ✄
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -14798,7 +14798,13 @@ function nameKey(nameOrPath) {
 init_record_protocol();
 var hookedModules = /* @__PURE__ */ new Map();
 var unloadObserverAttached = false;
+var unloadListeners = [];
+function onModuleUnloaded(listener) {
+  unloadListeners.push(listener);
+}
 function forgetUnloadedModule(module) {
+  for (const listener of unloadListeners)
+    listener(module);
   for (const key of [baseKey(module.base), nameKey(module.name), nameKey(module.path)]) {
     if (hookedModules.delete(key))
       devlog(`[hook-guard] ${module.name} unloaded; markers cleared`);
@@ -16483,6 +16489,9 @@ var _cachedAddrBuf = null;
 var _cachedAddrLenBuf = null;
 var _unwantedFdEvictionInstalled = false;
 var _closedFdObserver = null;
+function armFdEviction() {
+  installUnwantedFdEviction();
+}
 function installUnwantedFdEviction() {
   if (_unwantedFdEvictionInstalled)
     return;
@@ -27943,6 +27952,7 @@ function installResolvedDefinition(def, addresses, moduleName, isBaseHook, enabl
   if (def.onNativeFunctionsResolved) {
     def.onNativeFunctionsResolved(resolvedFns);
   }
+  armFdEviction();
   installReadHook(def, addresses, moduleName, resolvedFns, enableDefaultFd);
   installWriteHook(def, addresses, moduleName, resolvedFns, enableDefaultFd);
   let customKeylog = Promise.resolve(false);
@@ -28074,6 +28084,289 @@ function createBufferedClientRandomDecoder(fnName) {
   };
 }
 
+// agent/shared/injected_keylog_callbacks.ts
+init_node_globals();
+
+// agent/shared/detach_teardown.ts
+init_node_globals();
+
+// agent/shared/hook_registry.ts
+init_node_globals();
+var UNLABELLED = "unlabelled";
+function invokeIsolated(_label, fn) {
+  try {
+    fn();
+  } catch (_e) {
+  }
+}
+function makeHookRegistry(options) {
+  let hooks = [];
+  return {
+    register(fn, label = UNLABELLED) {
+      hooks.push({ label, fn });
+    },
+    run(invoke = invokeIsolated) {
+      const pending = hooks;
+      hooks = [];
+      if (options.reverse)
+        pending.reverse();
+      for (const hook of pending) {
+        try {
+          invoke(hook.label, hook.fn);
+        } catch (_e) {
+        }
+      }
+    }
+  };
+}
+
+// agent/shared/detach_teardown.ts
+var teardowns = makeHookRegistry({ reverse: true });
+function registerDetachTeardown(label, fn) {
+  teardowns.register(fn, label);
+}
+function runDetachTeardowns(report = new DetachReportBuilder()) {
+  teardowns.run((label, fn) => report.step(`teardown:${label}`, fn));
+}
+function revertJavaOverloads(bridge, overloads, label) {
+  if (overloads.length === 0)
+    return;
+  try {
+    if (!bridge || !bridge.available)
+      return;
+    bridge.perform(() => {
+      for (const overload of overloads) {
+        try {
+          overload.implementation = null;
+        } catch (e) {
+          devlog(`[${label}] revert failed: ${e}`);
+        }
+      }
+    });
+  } catch (e) {
+    devlog(`[${label}] Java-hook teardown skipped: ${e}`);
+  }
+}
+
+// agent/shared/keylog_callback_registry.ts
+init_node_globals();
+var DEFAULT_KEYLOG_REGISTRY_CAP = 4096;
+var KeylogCallbackRegistry = class {
+  constructor(maxEntries = DEFAULT_KEYLOG_REGISTRY_CAP) {
+    this.maxEntries = maxEntries;
+    this.records = /* @__PURE__ */ new Map();
+    this.isSealed = false;
+    if (!(maxEntries >= 1))
+      throw new Error(`maxEntries must be >= 1, got ${maxEntries}`);
+  }
+  get sealed() {
+    return this.isSealed;
+  }
+  get size() {
+    return this.records.size;
+  }
+  has(key) {
+    return this.records.has(key);
+  }
+  get(key) {
+    return this.records.get(key)?.entry;
+  }
+  refsOf(key) {
+    return this.records.get(key)?.refs ?? 0;
+  }
+  /**
+   * Record that our callback is about to be written into `key`. The entry
+   * factory runs only for a new key, so the first-seen previous callback is
+   * kept across re-installs. Returns false once sealed: the caller must then
+   * NOT install (teardown has started). `destructionObserved` declares that
+   * noteDestroyed() will be called for this CTX's final free (mode 1 above).
+   */
+  recordInstall(key, makeEntry, destructionObserved = false) {
+    if (this.isSealed)
+      return false;
+    const existing = this.records.get(key);
+    const record = existing ?? { entry: makeEntry(), refs: 0, destructionObserved };
+    record.refs = Math.max(record.refs, 1);
+    record.destructionObserved = destructionObserved;
+    this.records.delete(key);
+    this.records.set(key, record);
+    this.evictOverflow();
+    return true;
+  }
+  noteUpRef(key) {
+    const record = this.records.get(key);
+    if (record)
+      record.refs++;
+  }
+  /**
+   * An observed SSL_CTX_free. For a refcount-tracked entry whose bound reaches
+   * 0 the entry is removed and handed to `releaseLastRef` (which must restore
+   * the previous callback; a throw is swallowed). Destruction-observed entries
+   * are never dropped here -- only noteDestroyed() removes them.
+   */
+  noteFree(key, releaseLastRef) {
+    const record = this.records.get(key);
+    if (!record)
+      return;
+    record.refs = Math.max(record.refs - 1, 0);
+    if (record.refs > 0 || record.destructionObserved)
+      return;
+    this.records.delete(key);
+    if (releaseLastRef === void 0)
+      return;
+    try {
+      releaseLastRef(record.entry);
+    } catch (_e) {
+    }
+  }
+  /**
+   * The CTX is really being destroyed (final free observed): forget it without
+   * restoring -- it will never run another handshake.
+   */
+  noteDestroyed(key) {
+    this.records.delete(key);
+  }
+  /**
+   * Seal (no further installs are accepted) and hand every remaining entry to
+   * `restore` exactly once. Idempotent: a second call finds nothing. A throwing
+   * or false-returning restore is counted as skipped, never propagated.
+   */
+  sealAndDrain(restore) {
+    this.isSealed = true;
+    const snapshot = Array.from(this.records.entries());
+    this.records.clear();
+    let restored = 0;
+    let skipped = 0;
+    for (const [key, record] of snapshot) {
+      let ok = false;
+      try {
+        ok = restore(key, record.entry);
+      } catch (_e) {
+        ok = false;
+      }
+      if (ok)
+        restored++;
+      else
+        skipped++;
+    }
+    return { restored, skipped };
+  }
+  evictOverflow() {
+    while (this.records.size > this.maxEntries) {
+      const oldest = this.records.keys().next().value;
+      if (oldest === void 0)
+        return;
+      this.records.delete(oldest);
+    }
+  }
+};
+
+// agent/shared/injected_keylog_callbacks.ts
+init_shared_structures();
+var GNUTLS_KEYLOG_API = {
+  name: "gnutls",
+  setter: "gnutls_session_set_keylog_function",
+  extraSetterArgs: 0,
+  getter: "gnutls_session_get_keylog_function",
+  release: "gnutls_deinit"
+};
+var S2N_KEYLOG_API = {
+  name: "s2n",
+  setter: "s2n_config_set_key_log_cb",
+  extraSetterArgs: 1,
+  release: "s2n_config_free"
+};
+function callbackAccess(api3, setter, getter, scheduling) {
+  const extra = new Array(api3.extraSetterArgs).fill("pointer");
+  const set = new NativeFunction(setter, "void", ["pointer", "pointer", ...extra], { scheduling });
+  return {
+    set: (object, callback) => {
+      set(object, callback, ...extra.map(() => ptr(0)));
+    },
+    get: getter === null ? null : new NativeFunction(getter, "pointer", ["pointer"], { scheduling })
+  };
+}
+var KeylogInjector = class {
+  constructor(api3, setterAddress) {
+    this.api = api3;
+    this.registry = new KeylogCallbackRegistry();
+    this.retained = /* @__PURE__ */ new Set();
+    const module = Process.findModuleByAddress(setterAddress);
+    this.moduleBase = module?.base.toString();
+    const find = (name) => name !== void 0 && module?.findExportByName(name) || null;
+    const getterAddress = find(api3.getter);
+    this.live = callbackAccess(api3, setterAddress, getterAddress, "cooperative");
+    this.detaching = callbackAccess(api3, setterAddress, getterAddress, "exclusive");
+    this.tracksRelease = this.hookRelease(find(api3.release));
+    registerDetachTeardown(`${api3.name}-keylog-callbacks`, () => this.registry.sealAndDrain((_key, entry) => this.restore(entry, this.detaching)));
+  }
+  /** Write friTap's `callback` into `object`; the detach puts the previous one back. No-op once detaching. */
+  inject(object, callback) {
+    if (object.isNull() || this.registry.sealed || _isShuttingDown)
+      return;
+    if (this.tracksRelease) {
+      const previous = this.live.get?.(object) ?? ptr(0);
+      this.registry.recordInstall(object.toString(), () => ({ object: copyPointer(object), previous, ours: callback }));
+    }
+    const entry = this.registry.get(object.toString());
+    this.retained.add(callback);
+    this.live.set(object, callback);
+    if (this.registry.sealed && entry !== void 0)
+      this.restore(entry, this.live);
+  }
+  isIn(module) {
+    return this.moduleBase === module.base.toString();
+  }
+  /** The library is gone, and Frida's hooks in it too: its objects must not be touched any more. */
+  abandon() {
+    this.registry.sealAndDrain(() => false);
+  }
+  /** Call from a hook on the setter: when the app replaced the callback, the object is no longer ours to restore. */
+  noteAppCallback(object, callback) {
+    const entry = this.registry.get(object.toString());
+    if (entry !== void 0 && !callback.equals(entry.ours))
+      this.registry.noteDestroyed(object.toString());
+  }
+  hookRelease(address) {
+    if (address === null) {
+      devlog(`[${this.api.name}] ${this.api.release} not found: keylog callbacks cannot be restored at detach`);
+      return false;
+    }
+    const registry2 = this.registry;
+    try {
+      Interceptor.attach(address, { onEnter(args) {
+        registry2.noteDestroyed(args[0].toString());
+      } });
+      return true;
+    } catch (e) {
+      devlog(`[${this.api.name}] ${this.api.release} hook failed, keylog callbacks cannot be restored at detach: ${e}`);
+      return false;
+    }
+  }
+  restore(entry, access) {
+    if (access.get !== null && !access.get(entry.object).equals(entry.ours))
+      return false;
+    access.set(entry.object, entry.previous);
+    return true;
+  }
+};
+var byLibrary = /* @__PURE__ */ new Map();
+onModuleUnloaded((module) => {
+  for (const [key, library] of byLibrary) {
+    if (!library.isIn(module))
+      continue;
+    library.abandon();
+    byLibrary.delete(key);
+  }
+});
+function keylogInjectorFor(api3, setterAddress) {
+  const key = setterAddress.toString();
+  let library = byLibrary.get(key);
+  if (library === void 0)
+    byLibrary.set(key, library = new KeylogInjector(api3, setterAddress));
+  return library;
+}
+
 // agent/tls/definitions/gnutls.ts
 var _serverRandomPtr = Memory.alloc(Process.pointerSize + 4);
 var _clientRandomPtr = Memory.alloc(Process.pointerSize + 4);
@@ -28114,6 +28407,7 @@ function gnuTlsFdDecoder(sslCtx, fns) {
 }
 function createGnuTlsDefinition() {
   let _fns = {};
+  let injector = null;
   const keylog_callback = new NativeCallback(function(session, label, secret) {
     const secretLen = secret.add(Process.pointerSize).readUInt();
     const secretPtr = secret.readPointer();
@@ -28172,8 +28466,8 @@ function createGnuTlsDefinition() {
     keylog: {
       kind: "callback_on_init",
       initSymbol: "gnutls_init",
-      callbackInstaller: (session, fns) => {
-        fns["gnutls_session_set_keylog_function"](session, keylog_callback);
+      callbackInstaller: (session, _resolvedFns) => {
+        injector?.inject(session, keylog_callback);
       }
     },
     extraHooks: [
@@ -28181,6 +28475,9 @@ function createGnuTlsDefinition() {
     ],
     onNativeFunctionsResolved: (fns) => {
       _fns = fns;
+      const setter = fns["gnutls_session_set_keylog_function"];
+      if (keylog_enabled && setter)
+        injector = keylogInjectorFor(GNUTLS_KEYLOG_API, setter);
     }
   };
 }
@@ -29738,67 +30035,6 @@ function installNssKeylogHook(mod, deps = {}) {
     const writer = await locateNssKeylogWriterCached(mod);
     return writer !== null && attachWriterHook(mod, writer, deps);
   });
-}
-
-// agent/shared/detach_teardown.ts
-init_node_globals();
-
-// agent/shared/hook_registry.ts
-init_node_globals();
-var UNLABELLED = "unlabelled";
-function invokeIsolated(_label, fn) {
-  try {
-    fn();
-  } catch (_e) {
-  }
-}
-function makeHookRegistry(options) {
-  let hooks = [];
-  return {
-    register(fn, label = UNLABELLED) {
-      hooks.push({ label, fn });
-    },
-    run(invoke = invokeIsolated) {
-      const pending = hooks;
-      hooks = [];
-      if (options.reverse)
-        pending.reverse();
-      for (const hook of pending) {
-        try {
-          invoke(hook.label, hook.fn);
-        } catch (_e) {
-        }
-      }
-    }
-  };
-}
-
-// agent/shared/detach_teardown.ts
-var teardowns = makeHookRegistry({ reverse: true });
-function registerDetachTeardown(label, fn) {
-  teardowns.register(fn, label);
-}
-function runDetachTeardowns(report = new DetachReportBuilder()) {
-  teardowns.run((label, fn) => report.step(`teardown:${label}`, fn));
-}
-function revertJavaOverloads(bridge, overloads, label) {
-  if (overloads.length === 0)
-    return;
-  try {
-    if (!bridge || !bridge.available)
-      return;
-    bridge.perform(() => {
-      for (const overload of overloads) {
-        try {
-          overload.implementation = null;
-        } catch (e) {
-          devlog(`[${label}] revert failed: ${e}`);
-        }
-      }
-    });
-  } catch (e) {
-    devlog(`[${label}] Java-hook teardown skipped: ${e}`);
-  }
 }
 
 // agent/shared/nss_client_random_learner.ts
@@ -32390,121 +32626,6 @@ function stopBlink() {
 
 // agent/shared/keylog_callback_tracker.ts
 init_node_globals();
-
-// agent/shared/keylog_callback_registry.ts
-init_node_globals();
-var DEFAULT_KEYLOG_REGISTRY_CAP = 4096;
-var KeylogCallbackRegistry = class {
-  constructor(maxEntries = DEFAULT_KEYLOG_REGISTRY_CAP) {
-    this.maxEntries = maxEntries;
-    this.records = /* @__PURE__ */ new Map();
-    this.isSealed = false;
-    if (!(maxEntries >= 1))
-      throw new Error(`maxEntries must be >= 1, got ${maxEntries}`);
-  }
-  get sealed() {
-    return this.isSealed;
-  }
-  get size() {
-    return this.records.size;
-  }
-  has(key) {
-    return this.records.has(key);
-  }
-  get(key) {
-    return this.records.get(key)?.entry;
-  }
-  refsOf(key) {
-    return this.records.get(key)?.refs ?? 0;
-  }
-  /**
-   * Record that our callback is about to be written into `key`. The entry
-   * factory runs only for a new key, so the first-seen previous callback is
-   * kept across re-installs. Returns false once sealed: the caller must then
-   * NOT install (teardown has started). `destructionObserved` declares that
-   * noteDestroyed() will be called for this CTX's final free (mode 1 above).
-   */
-  recordInstall(key, makeEntry, destructionObserved = false) {
-    if (this.isSealed)
-      return false;
-    const existing = this.records.get(key);
-    const record = existing ?? { entry: makeEntry(), refs: 0, destructionObserved };
-    record.refs = Math.max(record.refs, 1);
-    record.destructionObserved = destructionObserved;
-    this.records.delete(key);
-    this.records.set(key, record);
-    this.evictOverflow();
-    return true;
-  }
-  noteUpRef(key) {
-    const record = this.records.get(key);
-    if (record)
-      record.refs++;
-  }
-  /**
-   * An observed SSL_CTX_free. For a refcount-tracked entry whose bound reaches
-   * 0 the entry is removed and handed to `releaseLastRef` (which must restore
-   * the previous callback; a throw is swallowed). Destruction-observed entries
-   * are never dropped here -- only noteDestroyed() removes them.
-   */
-  noteFree(key, releaseLastRef) {
-    const record = this.records.get(key);
-    if (!record)
-      return;
-    record.refs = Math.max(record.refs - 1, 0);
-    if (record.refs > 0 || record.destructionObserved)
-      return;
-    this.records.delete(key);
-    if (releaseLastRef === void 0)
-      return;
-    try {
-      releaseLastRef(record.entry);
-    } catch (_e) {
-    }
-  }
-  /**
-   * The CTX is really being destroyed (final free observed): forget it without
-   * restoring -- it will never run another handshake.
-   */
-  noteDestroyed(key) {
-    this.records.delete(key);
-  }
-  /**
-   * Seal (no further installs are accepted) and hand every remaining entry to
-   * `restore` exactly once. Idempotent: a second call finds nothing. A throwing
-   * or false-returning restore is counted as skipped, never propagated.
-   */
-  sealAndDrain(restore) {
-    this.isSealed = true;
-    const snapshot = Array.from(this.records.entries());
-    this.records.clear();
-    let restored = 0;
-    let skipped = 0;
-    for (const [key, record] of snapshot) {
-      let ok = false;
-      try {
-        ok = restore(key, record.entry);
-      } catch (_e) {
-        ok = false;
-      }
-      if (ok)
-        restored++;
-      else
-        skipped++;
-    }
-    return { restored, skipped };
-  }
-  evictOverflow() {
-    while (this.records.size > this.maxEntries) {
-      const oldest = this.records.keys().next().value;
-      if (oldest === void 0)
-        return;
-      this.records.delete(oldest);
-    }
-  }
-};
-
-// agent/shared/keylog_callback_tracker.ts
 var registry = new KeylogCallbackRegistry();
 var lifetimeHookedModules = /* @__PURE__ */ new Map();
 var destructionObservedModules = /* @__PURE__ */ new Map();
@@ -32638,16 +32759,22 @@ function observeCtxDestruction(moduleName) {
   destructionObservedModules.set(moduleName, observed);
   return observed;
 }
+function ctxAccess(setter, getter, scheduling) {
+  return {
+    set: new NativeFunction(setter, "void", ["pointer", "pointer"], { scheduling }),
+    get: getter === null ? null : new NativeFunction(getter, "pointer", ["pointer"], { scheduling })
+  };
+}
 var TrackerImpl = class {
   constructor(moduleName, setterAddress, ourCallback, trackLifetime) {
     this.ourCallback = ourCallback;
-    this.setter = new NativeFunction(setterAddress, "void", ["pointer", "pointer"], { scheduling: "exclusive" });
     const getterAddress = findFunction(moduleName, "SSL_CTX_get_keylog_callback");
-    this.getter = getterAddress === null ? null : new NativeFunction(getterAddress, "pointer", ["pointer"], { scheduling: "exclusive" });
+    this.live = ctxAccess(setterAddress, getterAddress, "cooperative");
+    this.detaching = ctxAccess(setterAddress, getterAddress, "exclusive");
     const freeAddress = trackLifetime ? findFunction(moduleName, "SSL_CTX_free") : null;
     this.tracksLifetime = freeAddress !== null && attachLifetimeHooks(moduleName, freeAddress);
     this.observesDestruction = this.tracksLifetime && observeCtxDestruction(moduleName);
-    devlog(`[keylog-cb-registry] ${moduleName}: lifetime tracking=${this.tracksLifetime}, destruction observed=${this.observesDestruction}, getter=${this.getter !== null}`);
+    devlog(`[keylog-cb-registry] ${moduleName}: lifetime tracking=${this.tracksLifetime}, destruction observed=${this.observesDestruction}, getter=${this.live.get !== null}`);
   }
   get sealed() {
     return registry.sealed;
@@ -32655,30 +32782,38 @@ var TrackerImpl = class {
   install(ctx) {
     if (ctx.isNull() || registry.sealed)
       return;
+    const key = ctx.toString();
     if (this.tracksLifetime) {
-      registry.recordInstall(ctx.toString(), () => ({ ctx, previous: this.readPrevious(ctx), owner: this }), this.observesDestruction);
+      const previous = registry.has(key) ? NULL : this.readPrevious(ctx);
+      registry.recordInstall(key, () => ({ ctx: copyPointer(ctx), previous, owner: this }), this.observesDestruction);
     }
-    this.setter(ctx, this.ourCallback);
+    const tracked = registry.get(key);
+    this.live.set(ctx, this.ourCallback);
+    if (registry.sealed && tracked !== void 0)
+      this.restore(tracked);
   }
   noteAppCallback(ctx, callback) {
     if (registry.sealed || callback.equals(this.ourCallback))
       return;
     const tracked = registry.get(ctx.toString());
     if (tracked !== void 0)
-      tracked.previous = callback;
+      tracked.previous = copyPointer(callback);
   }
   /** Put `previous` back, but only if the CTX still holds OUR callback. */
-  restore(tracked) {
-    if (this.getter !== null && !this.getter(tracked.ctx).equals(this.ourCallback))
+  restore(tracked, access = this.live) {
+    if (access.get !== null && !access.get(tracked.ctx).equals(this.ourCallback))
       return false;
-    this.setter(tracked.ctx, tracked.previous);
+    access.set(tracked.ctx, tracked.previous);
     return true;
   }
+  restoreAtDetach(tracked) {
+    return this.restore(tracked, this.detaching);
+  }
   readPrevious(ctx) {
-    if (this.getter === null)
+    if (this.live.get === null)
       return NULL;
     try {
-      const current = this.getter(ctx);
+      const current = this.live.get(ctx);
       return current.equals(this.ourCallback) ? NULL : current;
     } catch (_e) {
       return NULL;
@@ -32694,7 +32829,7 @@ function retainKeylogCallback(callback) {
     retainedKeylogCallbacks.push(callback);
 }
 function restoreTrackedKeylogCallbacks() {
-  const result = registry.sealAndDrain((_key, tracked) => tracked.owner.restore(tracked));
+  const result = registry.sealAndDrain((_key, tracked) => tracked.owner.restoreAtDetach(tracked));
   if (result.restored + result.skipped > 0) {
     try {
       devlog(`[keylog-cb-registry] restored ${result.restored} SSL_CTX keylog callback(s), skipped ${result.skipped}`);
@@ -33082,8 +33217,11 @@ init_node_globals();
 
 // agent/legacy/shared/shared_functions_legacy.ts
 init_node_globals();
+init_shared_structures();
 function executeSSLLibrary(LibClass, moduleName, socket_library6, is_base_hook, options) {
   const instance = new LibClass(moduleName, socket_library6, is_base_hook);
+  if (pcap_enabled)
+    armFdEviction();
   const settleAsync = (maybePromise, label) => {
     if (maybePromise && typeof maybePromise.then === "function") {
       maybePromise.catch((e) => devlog(`executeSSLLibrary ${label}: ${e}`));
@@ -34032,11 +34170,12 @@ function createS2nTlsDefinition() {
       kind: "custom",
       install: (addresses, moduleName, resolvedFns, _enableDefaultFd) => {
         let installed = false;
+        const injector = keylogInjectorFor(S2N_KEYLOG_API, resolvedFns["s2n_config_set_key_log_cb"]);
         const configNewAddr = addresses[moduleName]?.["s2n_config_new"];
         if (configNewAddr && !configNewAddr.isNull()) {
           Interceptor.attach(configNewAddr, {
             onLeave: function(retval) {
-              resolvedFns["s2n_config_set_key_log_cb"](retval, getKeylogCallback(), ptr("0"));
+              injector.inject(retval, getKeylogCallback());
             }
           });
           installed = true;
@@ -34046,6 +34185,9 @@ function createS2nTlsDefinition() {
           Interceptor.attach(setKeyLogCbAddr, {
             onEnter: function(args) {
               const userCallback = args[1];
+              injector.noteAppCallback(args[0], userCallback);
+              if (userCallback.isNull())
+                return;
               Interceptor.attach(userCallback, {
                 onEnter: function(args2) {
                   const logline = args2[2];
@@ -36532,13 +36674,14 @@ var GnuTLS_Android = class extends GnuTLS {
     this.install_tls_keys_callback_hook();
   }
   install_tls_keys_callback_hook() {
+    const injector = keylogInjectorFor(GNUTLS_KEYLOG_API, this.addresses[this.module_name]["gnutls_session_set_keylog_function"]);
     Interceptor.attach(this.addresses[this.module_name]["gnutls_init"], {
       onEnter: function(args) {
         this.session = args[0];
       },
       onLeave: function(retval) {
         devlog("[!] Logging session information: " + this.session);
-        GnuTLS.gnutls_session_set_keylog_function(this.session.readPointer(), GnuTLS.keylog_callback);
+        injector.inject(this.session.readPointer(), GnuTLS.keylog_callback);
       }
     });
   }
@@ -38190,16 +38333,19 @@ var S2nTLS_Android = class extends S2nTLS {
   }
   //if set_config is called, the keylog callback is set
   install_tls_keys_callback_hook() {
+    const injector = keylogInjectorFor(S2N_KEYLOG_API, this.addresses[this.module_name]["s2n_config_set_key_log_cb"]);
     S2nTLS.s2n_set_key_log_cb = new NativeFunction(this.addresses[this.module_name]["s2n_config_set_key_log_cb"], "int", ["pointer", "pointer", "pointer"]);
     Interceptor.attach(this.addresses[this.module_name]["s2n_config_new"], {
       onLeave: function(retval) {
-        let emptyPointer = ptr("0");
-        S2nTLS.s2n_set_key_log_cb(retval, S2nTLS.keylog_callback, emptyPointer);
+        injector.inject(retval, S2nTLS.keylog_callback);
       }
     });
     Interceptor.attach(this.addresses[this.module_name]["s2n_config_set_key_log_cb"], {
       onEnter: function(args) {
         let user_callback = args[1];
+        injector.noteAppCallback(args[0], user_callback);
+        if (user_callback.isNull())
+          return;
         Interceptor.attach(user_callback, {
           onEnter: function(args2) {
             let logline = args2[2];
@@ -43763,6 +43909,7 @@ var GnuTLS_Linux = class extends GnuTLS2 {
   }
   install_tls_keys_callback_hook() {
     const addrs = this.addresses[this.module_name];
+    const injector = keylogInjectorFor(GNUTLS_KEYLOG_API, addrs["gnutls_session_set_keylog_function"]);
     devlog(`[gnutls] hooks: init @ ${addrs["gnutls_init"]}, set_keylog @ ${addrs["gnutls_session_set_keylog_function"]}, handshake @ ${addrs["gnutls_handshake"]}`);
     GnuTLS2.attachDynamicDiscovery();
     Interceptor.attach(addrs["gnutls_init"], {
@@ -43771,7 +43918,7 @@ var GnuTLS_Linux = class extends GnuTLS2 {
       },
       onLeave(_retval) {
         try {
-          GnuTLS2.gnutls_session_set_keylog_function(this.session.readPointer(), GnuTLS2.keylog_callback);
+          injector.inject(this.session.readPointer(), GnuTLS2.keylog_callback);
         } catch (e) {
           devlog(`[gnutls] set_keylog_function on new session failed: ${e}`);
         }
@@ -50690,16 +50837,19 @@ var S2nTLS_Linux = class extends S2nTLS2 {
   }
   //if s2n_config_new is called, the keylog callback is set
   install_tls_keys_callback_hook() {
+    const injector = keylogInjectorFor(S2N_KEYLOG_API, this.addresses[this.module_name]["s2n_config_set_key_log_cb"]);
     S2nTLS2.s2n_set_key_log_cb = new NativeFunction(this.addresses[this.module_name]["s2n_config_set_key_log_cb"], "int", ["pointer", "pointer", "pointer"]);
     Interceptor.attach(this.addresses[this.module_name]["s2n_config_new"], {
       onLeave: function(retval) {
-        let emptyPointer = ptr("0");
-        S2nTLS2.s2n_set_key_log_cb(retval, S2nTLS2.keylog_callback, emptyPointer);
+        injector.inject(retval, S2nTLS2.keylog_callback);
       }
     });
     Interceptor.attach(this.addresses[this.module_name]["s2n_config_set_key_log_cb"], {
       onEnter: function(args) {
         let user_callback = args[1];
+        injector.noteAppCallback(args[0], user_callback);
+        if (user_callback.isNull())
+          return;
         Interceptor.attach(user_callback, {
           onEnter: function(args2) {
             let logline = args2[2];
@@ -53181,7 +53331,7 @@ function install_pattern_based_hooks() {
     let data = loadPatternsFromJSON(patterns);
     if (data === null || !data.modules)
       return;
-    const loadedModules = getModuleNames();
+    const loadedModules2 = getModuleNames();
     for (const patternKey of Object.keys(data.modules)) {
       devlog("[*] Module name: " + patternKey);
       hookRegistry.register({
@@ -53191,7 +53341,7 @@ function install_pattern_based_hooks() {
         library: "Pattern: " + patternKey
       });
       const matcher = new RegExp(patternKey);
-      for (const candidate of loadedModules) {
+      for (const candidate of loadedModules2) {
         if (!matcher.test(candidate))
           continue;
         if (matchAntiTamper(candidate)) {
@@ -54543,23 +54693,45 @@ function sspi_execute_modern(moduleName, is_base_hook) {
 // agent/legacy/tls/platforms/windows/openssl_boringssl_windows.ts
 init_node_globals();
 init_shared_structures();
+
+// agent/tls/shared/windows_openssl_keylog.ts
+init_node_globals();
+var KEYLOG_SETTER = "SSL_CTX_set_keylog_callback";
+function belongsToModule(address, moduleName) {
+  const owner2 = Process.findModuleByAddress(address);
+  return owner2 !== null && baseKey(owner2.base) === moduleIdentityKey(moduleName);
+}
+function installWindowsKeylogCallback(addresses, moduleName) {
+  if (!keylog_enabled || !isWindows())
+    return false;
+  const setter = addresses[moduleName]?.[KEYLOG_SETTER];
+  if (!isResolvedAddress(setter) || !belongsToModule(setter, moduleName))
+    return false;
+  const resolved = { [KEYLOG_SETTER]: new NativeFunction(setter, "void", ["pointer", "pointer"]) };
+  return createBoringSSLKeylogApproach().install(addresses, moduleName, resolved, false) === true;
+}
+var WINDOWS_KEYLOG_APPROACH = { kind: "custom", install: installWindowsKeylogCallback };
+
+// agent/legacy/tls/platforms/windows/openssl_boringssl_windows.ts
 var OpenSSL_BoringSSL_Windows = class extends OpenSSL_BoringSSL2 {
   constructor(moduleName, socket_library6, is_base_hook) {
     let mapping = {};
-    mapping[`*${moduleName}*`] = ["SSL_read", "SSL_write", "SSL_get_fd", "SSL_get_session", "SSL_SESSION_get_id", "SSL_new"];
+    mapping[`*${moduleName}*`] = ["SSL_read", "SSL_write", "SSL_get_fd", "SSL_get_session", "SSL_SESSION_get_id", "SSL_new", KEYLOG_SETTER];
     mapping[`*${socket_library6}*`] = ["getpeername", "getsockname", "ntohs", "ntohl"];
     super(moduleName, socket_library6, is_base_hook, mapping);
     this.moduleName = moduleName;
     this.socket_library = socket_library6;
   }
   /*
-      SSL_CTX_set_keylog_callback not exported by default on windows.
-  
-      We need to find a way to install the callback function for doing that
+      OpenSSL exports SSL_CTX_set_keylog_callback since 1.1.1. A DLL without it (OpenSSL 1.1.0,
+      some BoringSSL builds) stays plaintext-only.
   
       Alternatives?:SSL_export_keying_material, SSL_SESSION_get_master_key
       */
   install_tls_keys_callback_hook() {
+    if (!installWindowsKeylogCallback(this.addresses, this.module_name)) {
+      devlog(`[Windows] ${this.module_name}: no keylog callback installed`);
+    }
   }
   async execute_hooks() {
     OpenSSL_BoringSSL2.initializePipeline(isPatternReplaced() ? patterns : void 0, experimental);
@@ -54573,6 +54745,9 @@ var OpenSSL_BoringSSL_Windows = class extends OpenSSL_BoringSSL2 {
     ]);
     this.install_plaintext_read_hook();
     this.install_plaintext_write_hook();
+    this.install_tls_keys_callback_hook();
+    if (isWindows())
+      this.install_extended_hooks();
   }
 };
 var OpenSSL_From_Python_Windows = class extends OpenSSL_BoringSSL2 {
@@ -54663,8 +54838,12 @@ function ssl_python_execute3(moduleName, is_base_hook) {
 init_node_globals();
 function boring_execute_modern5(moduleName, is_base_hook) {
   enableDeepSymbolResolution(moduleName);
-  const def = createOpenSslDefinition();
+  const hasExHooks = isWindows() && isSymbolAvailable(moduleName, "SSL_read_ex");
+  const def = createOpenSslDefinition({ includeExSymbols: hasExHooks });
   def.libraryType = "boringssl";
+  def.keylog = WINDOWS_KEYLOG_APPROACH;
+  if (hasExHooks)
+    def.extraHooks = [...def.extraHooks || [], ...createSslReadWriteExHooks()];
   executeFromDefinition(def, moduleName, socket_library5, is_base_hook, enable_default_fd);
 }
 function ssl_python_execute_modern3(moduleName, is_base_hook) {
@@ -55265,6 +55444,96 @@ function gotls_execute_modern4(moduleName, is_base_hook) {
   }
 }
 
+// agent/shared/windows_module_poll.ts
+init_node_globals();
+init_shared_structures();
+var POLL_INTERVAL_MS2 = 50;
+var MAX_MODULES = 4096;
+var SettledModules = class {
+  constructor() {
+    this.known = /* @__PURE__ */ new Set();
+    this.seenLastStep = /* @__PURE__ */ new Set();
+  }
+  /**
+   * The bases to report now. A base is reported on the SECOND step that sees it: on the
+   * first one the DLL may still be initializing on another thread.
+   */
+  step(loaded) {
+    const present = new Set(loaded);
+    for (const base of this.known) {
+      if (!present.has(base))
+        this.known.delete(base);
+    }
+    const unknown = loaded.filter((base) => !this.known.has(base));
+    const settled = unknown.filter((base) => this.seenLastStep.has(base));
+    this.seenLastStep = new Set(unknown);
+    for (const base of settled)
+      this.known.add(base);
+    return settled;
+  }
+  /** Windows usually maps a reloaded DLL at its old base, so an unload must be told apart. */
+  forget(base) {
+    this.known.delete(base);
+    this.seenLastStep.delete(base);
+  }
+};
+function moduleBaseLister() {
+  const address = Module.findGlobalExportByName("K32EnumProcessModules");
+  if (address === null)
+    return null;
+  const signature2 = ["pointer", "pointer", "uint32", "pointer"];
+  const enumProcessModules = Process.arch === "ia32" ? new NativeFunction(address, "int", [...signature2], "stdcall") : new NativeFunction(address, "int", [...signature2]);
+  const currentProcess = ptr(-1);
+  const capacity = MAX_MODULES * Process.pointerSize;
+  const handles = Memory.alloc(capacity);
+  const needed = Memory.alloc(4);
+  return () => {
+    if (enumProcessModules(currentProcess, handles, capacity, needed) === 0)
+      return null;
+    const count = Math.min(needed.readU32(), capacity) / Process.pointerSize;
+    return Array.from({ length: count }, (_, i) => handles.add(i * Process.pointerSize).readPointer().toString());
+  };
+}
+function listWindowsModules() {
+  const bases = moduleBaseLister()?.() ?? [];
+  return bases.map((base) => Process.findModuleByAddress(ptr(base))).filter((m2) => m2 !== null);
+}
+function pollWindowsModules(onModules) {
+  const listBases = moduleBaseLister();
+  if (listBases === null) {
+    devlog("[module poll] K32EnumProcessModules not found; only LoadLibraryExW loads are hooked");
+    return () => {
+    };
+  }
+  const modules = new SettledModules();
+  onModuleUnloaded((module) => modules.forget(module.base.toString()));
+  const timer2 = setInterval(() => {
+    if (_isShuttingDown)
+      return;
+    const bases = listBases();
+    if (bases === null || _isShuttingDown)
+      return;
+    const names = modules.step(bases).map((base) => Process.findModuleByAddress(ptr(base))?.name).filter((name) => name !== void 0);
+    if (names.length > 0)
+      onModules(names);
+  }, POLL_INTERVAL_MS2);
+  return () => clearInterval(timer2);
+}
+
+// agent/shared/sspi_key_hint.ts
+init_node_globals();
+function isLsassProcess() {
+  return /^lsass\.exe$/i.test(Process.mainModule?.name ?? "");
+}
+function withSspiKeyHint(hookFn) {
+  return (moduleName, isBaseHook) => {
+    if (!pcap_enabled && !experimental && !isLsassProcess()) {
+      log(`${moduleName}: Schannel keeps its TLS keys in lsass.exe, not in this process. They come from friTap's LSASS hook (needs administrator, disabled by -nl); use -p to capture the plaintext here.`);
+    }
+    return hookFn(moduleName, isBaseHook);
+  };
+}
+
 // agent/platforms/windows.ts
 var plattform_name5 = PLATFORM_WINDOWS;
 var socket_library5 = "WS2_32.dll";
@@ -55274,26 +55543,30 @@ function hook_Windows_SSL_Libs(hookRegistry2, is_base_hook) {
 }
 function load_windows_hooking_agent() {
   hookRegistry.registerAll([
+    // DLL names keep whatever case Windows recorded (SspiCli.dll, SSPICLI.DLL, ...), so
+    // every pattern here must be case-insensitive.
     // TLS libraries (TLS protocol family — also covers QUIC and OHTTP below)
+    // OpenSSL names its DLL libssl-<version><arch>.dll: libssl-3-x64.dll, libssl-1_1-x64.dll,
+    // libssl-3-arm64.dll; only 32-bit x86 has no arch suffix (libssl-3.dll).
     // excludePathFilter is the exact complement of the next entry's
     // pathFilter. Without it C:\Python312\DLLs\libssl-3.dll matched BOTH,
     // and since ssl_library_loader invokes EVERY match, two executors
-    // installed on the same module.
-    { platform: plattform_name5, pattern: /^(libssl|LIBSSL)-[0-9]+(_[0-9]+)?\.dll$/, hookFn: libssl_dispatch2(), library: "OpenSSL/BoringSSL/LibreSSL", excludePathFilter: "python", libraryType: "openssl", protocol: "tls" },
-    { platform: plattform_name5, pattern: /^.*libssl.*\.dll$/, hookFn: use_modern ? ssl_python_execute_modern3 : ssl_python_execute3, library: "Python OpenSSL", pathFilter: "python", libraryType: "openssl", protocol: "tls" },
+    // installed on the same module. (The next entry's name pattern is wider.)
+    { platform: plattform_name5, pattern: /^libssl-[0-9][\w.-]*\.dll$/i, hookFn: libssl_dispatch2(), library: "OpenSSL/BoringSSL/LibreSSL", excludePathFilter: "python", libraryType: "openssl", protocol: "tls" },
+    { platform: plattform_name5, pattern: /^.*libssl.*\.dll$/i, hookFn: use_modern ? ssl_python_execute_modern3 : ssl_python_execute3, library: "Python OpenSSL", pathFilter: "python", libraryType: "openssl", protocol: "tls" },
     // Scan-only LibreSSL route (see linux.ts for rationale): findByLibraryType
     // picks this up for a module tlsLibHunter classifies as LibreSSL (e.g. a
     // statically linked curl.exe). Sentinel pattern never name-matches.
     { platform: plattform_name5, pattern: /__libressl_scan_only__/, hookFn: use_modern ? libressl_execute_modern4 : libressl_execute4, library: "LibreSSL", libraryType: "libressl", protocol: "tls" },
-    { platform: plattform_name5, pattern: /^.*(wolfssl|WOLFSSL).*\.dll$/, hookFn: use_modern ? wolfssl_execute_modern3 : wolfssl_execute3, library: "WolfSSL", libraryType: "wolfssl", protocol: "tls" },
-    { platform: plattform_name5, pattern: /^.*(libgnutls|LIBGNUTLS)-[0-9]+\.dll$/, hookFn: use_modern ? gnutls_execute_modern4 : gnutls_execute4, library: "GnuTLS", libraryType: "gnutls", protocol: "tls" },
+    { platform: plattform_name5, pattern: /^.*wolfssl.*\.dll$/i, hookFn: use_modern ? wolfssl_execute_modern3 : wolfssl_execute3, library: "WolfSSL", libraryType: "wolfssl", protocol: "tls" },
+    { platform: plattform_name5, pattern: /^.*libgnutls-[0-9]+\.dll$/i, hookFn: use_modern ? gnutls_execute_modern4 : gnutls_execute4, library: "GnuTLS", libraryType: "gnutls", protocol: "tls" },
     // NSPR's PR_Read/PR_Write live in (lib)nspr4.dll, or in nss3.dll when Firefox/Thunderbird
     // fold NSPR into it (MOZ_FOLD_LIBS). exportsNsprIo admits an nss3.dll only when it exports
     // PR_Read, so an unfolded build is hooked once, via its nspr4.dll.
     { platform: plattform_name5, pattern: NSS_WINDOWS_MODULE_PATTERN, contentFilter: exportsNsprIo, hookFn: use_modern ? nss_execute_modern4 : nss_execute4, library: "NSS", libraryType: "nss", protocol: "tls" },
-    { platform: plattform_name5, pattern: /(sspicli|SSPICLI|SspiCli)\.dll$/, hookFn: use_modern ? sspi_execute_modern : sspi_execute, library: "SSPI", libraryType: "sspi", protocol: "tls" },
-    { platform: plattform_name5, pattern: /mbedTLS\.dll/, hookFn: use_modern ? mbedTLS_execute_modern3 : mbedTLS_execute3, library: "mbedTLS", libraryType: "mbedtls", protocol: "tls" },
-    { platform: plattform_name5, pattern: /^.*(cronet|CRONET).*\.dll/, hookFn: use_modern ? cronet_execute_modern3 : cronet_execute5, library: "Cronet", libraryType: "boringssl", protocol: "tls" },
+    { platform: plattform_name5, pattern: /sspicli\.dll$/i, hookFn: withSspiKeyHint(use_modern ? sspi_execute_modern : sspi_execute), library: "SSPI", libraryType: "sspi", protocol: "tls" },
+    { platform: plattform_name5, pattern: /mbedTLS\.dll/i, hookFn: use_modern ? mbedTLS_execute_modern3 : mbedTLS_execute3, library: "mbedTLS", libraryType: "mbedtls", protocol: "tls" },
+    { platform: plattform_name5, pattern: /^.*cronet.*\.dll/i, hookFn: use_modern ? cronet_execute_modern3 : cronet_execute5, library: "Cronet", libraryType: "boringssl", protocol: "tls" },
     // BoringSSL statically linked into Chromium-family modules (CEF, Chrome/
     // Edge, Qt WebEngine). chrome.dll also matches the QUIC row below; the
     // loader invokes every match, so both install.
@@ -55302,7 +55575,7 @@ function load_windows_hooking_agent() {
     // so it is found by content (Go's build-info blob at the start of .data,
     // shared/go_binary_detection.ts), not by name; c-shared Go DLLs likewise.
     { platform: plattform_name5, pattern: /.*/, contentFilter: isGoModule, hookFn: use_modern ? gotls_execute_modern4 : gotls_execute4, library: "Go TLS", libraryType: "gotls", protocol: "tls" },
-    { platform: plattform_name5, pattern: /matrixSSL\.dll/, hookFn: use_modern ? matrixSSL_execute_modern2 : matrixSSL_execute2, library: "MatrixSSL", libraryType: "matrixssl", protocol: "tls" },
+    { platform: plattform_name5, pattern: /matrixSSL\.dll/i, hookFn: use_modern ? matrixSSL_execute_modern2 : matrixSSL_execute2, library: "MatrixSSL", libraryType: "matrixssl", protocol: "tls" },
     // OHTTP (NSS HPKE) — gated under the TLS family for `--protocol tls`. PK11_HPKE_* live in
     // (lib)nss3.dll whether or not NSPR is folded into it (was /^(nspr|NSPR)[0-9]*\.dll/, whose
     // *libnss* lookup never matched nss3.dll). Supplementary: a folded nss3.dll also matches the
@@ -55344,6 +55617,9 @@ function load_windows_hooking_agent() {
       log("\n[*] Remember to hook the default SSL provider for the Windows API you have to hook lsass.exe\n");
     }
   }, hookRegistry, getModuleNames(), false, selected_protocols);
+  if (!isLsassProcess()) {
+    pollWindowsModules((names) => ssl_library_loader(plattform_name5, hookRegistry, names, "Windows", false, selected_protocols));
+  }
 }
 function load_windows_lsass_agent() {
   devlog("Loading Windows LSASS agent...");
@@ -55354,8 +55630,10 @@ function load_windows_lsass_agent() {
     // that correlates SslGenerateMasterKey/SslImportMasterKey across NCrypt
     // callbacks; legacy stays the pinned, verified path for the out-of-process
     // lsass.exe session. lsass_execute_modern kept imported for the eventual switch.
-    { platform: plattform_name5, pattern: /ncrypt*\.dll/, hookFn: lsass_execute, library: "LSASS NCrypt" },
-    { platform: plattform_name5, pattern: /(sspicli|SSPICLI|SspiCli)\.dll$/, hookFn: use_modern ? sspi_execute_modern : sspi_execute, library: "SSPI" }
+    { platform: plattform_name5, pattern: /ncrypt*\.dll/i, hookFn: lsass_execute, library: "LSASS NCrypt" },
+    // Same identity (hookRowTag) as the row in load_windows_hooking_agent: when both agents run in
+    // one process (Python API default), only one of the two may hook SSPI.
+    { platform: plattform_name5, pattern: /sspicli\.dll$/i, hookFn: withSspiKeyHint(use_modern ? sspi_execute_modern : sspi_execute), library: "SSPI", libraryType: "sspi", protocol: "tls" }
   ]);
   hook_Windows_SSL_Libs(hookRegistry, true);
   hookDynamicLoader({
@@ -56824,12 +57102,15 @@ function readRangeGuarded(base, size) {
     return null;
   return got === size ? out : out.subarray(0, got);
 }
+function loadedModules() {
+  return P.platform === "windows" ? listWindowsModules() : P.enumerateModules();
+}
 function selectRanges() {
   const out = [];
   try {
     const owned = [];
     try {
-      const mods = P.enumerateModules();
+      const mods = loadedModules();
       for (let m2 = 0; m2 < mods.length; m2++) {
         const name = (mods[m2].name || "") + " " + (mods[m2].path || "");
         for (let p = 0; p < AGENT_PATTERNS.length; p++) {
@@ -57225,17 +57506,10 @@ function armSspiHooks() {
   if (ensureSspiHooks())
     return;
   try {
-    if (typeof P.attachModuleObserver === "function") {
-      P.attachModuleObserver({
-        onAdded: function(m2) {
-          try {
-            if (/sspicli|secur32/i.test((m2.name || "") + " " + (m2.path || "")))
-              ensureSspiHooks();
-          } catch (e) {
-          }
-        }
-      });
-    }
+    const stopPoll = pollWindowsModules(function(names) {
+      if (names.some((name) => /sspicli|secur32/i.test(name)) && ensureSspiHooks())
+        stopPoll();
+    });
   } catch (e) {
   }
   let tries = 0;

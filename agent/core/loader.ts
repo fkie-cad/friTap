@@ -3,7 +3,7 @@
 // Dispatcher that consumes a HookDefinition and installs all hooks.
 
 import { HookDefinition, ResolvedFunctions } from "./hook_definition.js";
-import { readAddresses, resolveOffsets } from "../shared/shared_functions.js";
+import { armFdEviction, readAddresses, resolveOffsets } from "../shared/shared_functions.js";
 import { resolveWithPipelineAsync } from "../shared/pipeline_utils.js";
 import { installReadHook, installWriteHook } from "./executors/read_write.js";
 import { installKeylogHook } from "./executors/keylog_callback.js";
@@ -156,6 +156,7 @@ function installResolvedDefinition(
     }
 
     // 5. Install read/write hooks
+    armFdEviction();
     installReadHook(def, addresses, moduleName, resolvedFns, enableDefaultFd);
     installWriteHook(def, addresses, moduleName, resolvedFns, enableDefaultFd);
 
